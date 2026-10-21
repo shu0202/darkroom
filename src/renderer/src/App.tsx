@@ -20,13 +20,16 @@ interface MoveNotice {
 }
 
 const NOTICE_MS = 10_000
+const MIN_THUMB = 100
+const MAX_THUMB = 360
+const DEFAULT_THUMB = 180
 const photos = (n: number): string => `${n} photo${n === 1 ? '' : 's'}`
 const nameOf = (dir: string): string => dir.split(/[\\/]/).filter(Boolean).at(-1) ?? dir
 
 export default function App(): React.JSX.Element {
   const [listing, setListing] = useState<FolderListing | null>(null)
   const [openIndex, setOpenIndex] = useState<number | null>(null)
-  const [thumbSize, setThumbSize] = useState(180)
+  const [thumbSize, setThumbSize] = useState(DEFAULT_THUMB)
   const [error, setError] = useState<string | null>(null)
   const [ready, setReady] = useState(false)
   const [knownLabels, setKnownLabels] = useState<string[]>([])
@@ -68,6 +71,16 @@ export default function App(): React.JSX.Element {
       offClosed()
     }
   }, [load])
+
+  // Outside the viewer, View → Zoom changes the thumbnail size
+  useEffect(() => {
+    if (openIndex !== null) return
+    return window.api.onZoom((cmd) =>
+      setThumbSize((size) =>
+        cmd === 'in' ? Math.min(MAX_THUMB, size + 40) : cmd === 'out' ? Math.max(MIN_THUMB, size - 40) : DEFAULT_THUMB
+      )
+    )
+  }, [openIndex])
 
   useEffect(() => {
     document.title = listing ? `${listing.trail.at(-1)?.name} — Darkroom` : 'Darkroom'
@@ -180,8 +193,8 @@ export default function App(): React.JSX.Element {
           </span>
           <input
             type="range"
-            min={100}
-            max={360}
+            min={MIN_THUMB}
+            max={MAX_THUMB}
             value={thumbSize}
             onChange={(e) => setThumbSize(Number(e.target.value))}
             aria-label="Thumbnail size"

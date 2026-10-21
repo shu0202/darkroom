@@ -26,6 +26,8 @@ Rules:
 - [x] Restore the last folder on start
 - [x] Thumbnail grid with size slider and disk cache
 - [x] Viewer with ← → navigation and EXIF panel
+- [x] Viewer zoom and pan like Preview: pinch or ⌘+ / ⌘− / ⌘0 / ⌘9, drag or scroll to pan, double-click for actual size
+- [x] Drag photos onto a folder tile or breadcrumb to move them (⌘/Shift-click to select more, Undo after each move)
 - [x] JPEG, PNG, WebP, AVIF, GIF, BMP (Chromium decodes)
 - [x] TIFF (converted to JPEG preview with `sharp`)
 - [x] RAW preview from the embedded JPEG

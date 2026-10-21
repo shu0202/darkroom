@@ -29,7 +29,8 @@ async function refreshMenu(): Promise<void> {
       openFolder: () => void fromMenu(pickFolder),
       openRecent: (dir) => void fromMenu(() => openRecent(dir)),
       clearRecent: () => void clearRecent(),
-      closeFolder: () => void closeFolder()
+      closeFolder: () => void closeFolder(),
+      zoom: (cmd) => win?.webContents.send('view:zoom', cmd)
     }
   )
 }

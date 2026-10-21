@@ -238,6 +238,39 @@ button.link:disabled {
 .stage .photo.loading {
   opacity: 0;
 }
+.stage .photo {
+  transform-origin: center;
+  will-change: transform;
+  user-select: none;
+}
+.stage .photo.zoomed {
+  cursor: grab;
+}
+.stage .photo.panning {
+  cursor: grabbing;
+}
+.zoom-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 6px;
+  background: rgba(29, 29, 29, 0.85);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  backdrop-filter: blur(8px);
+}
+.zoom-bar button.icon {
+  min-width: 28px;
+  font-size: 13px;
+}
+.zoom-bar button.pct {
+  min-width: 52px;
+  font-variant-numeric: tabular-nums;
+}
 
 .info {
   display: flex;
