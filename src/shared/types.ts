@@ -40,6 +40,15 @@ export interface PhotoMeta {
   takenAt?: string
 }
 
+/** View → Zoom In / Zoom Out / Actual Size / Zoom to Fit */
+export type ZoomCommand = 'in' | 'out' | 'actual' | 'fit'
+
+export interface MoveResult {
+  moved: { from: string; to: string }[]
+  /** Files that stayed where they were, for example because the name is already in the target folder */
+  skipped: { path: string; reason: string }[]
+}
+
 export interface DarkroomApi {
   openFolder(): Promise<FolderListing | null>
   listFolder(path: string): Promise<FolderListing>
@@ -49,8 +58,12 @@ export interface DarkroomApi {
   setLabels(path: string, labels: string[]): Promise<string[]>
   /** Every label in use on any folder */
   allLabels(): Promise<string[]>
+  /** Moves photos into a folder. Never overwrites a file that is already there. */
+  moveFiles(files: string[], dest: string): Promise<MoveResult>
   /** File → Open Folder / Open Recent in the app menu. Returns an unsubscribe function. */
   onFolderOpened(cb: (listing: FolderListing) => void): () => void
   /** File → Close Folder in the app menu. Returns an unsubscribe function. */
   onFolderClosed(cb: () => void): () => void
+  /** The zoom items in the View menu. Returns an unsubscribe function. */
+  onZoom(cb: (cmd: ZoomCommand) => void): () => void
 }

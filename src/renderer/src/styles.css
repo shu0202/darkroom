@@ -98,6 +98,22 @@ button.link:disabled {
   color: var(--danger);
 }
 
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px 4px 16px;
+  background: #1c2a3d;
+  color: #cfe2ff;
+}
+.notice span {
+  flex: 1;
+}
+.notice button.link {
+  color: var(--accent);
+  font-weight: 600;
+}
+
 .empty {
   flex: 1;
   display: grid;
@@ -128,6 +144,34 @@ button.link:disabled {
 }
 .tile:hover {
   background: var(--tile);
+}
+.tile.selected {
+  background: #1c2a3d;
+  border-color: var(--accent);
+}
+.tile.dragging {
+  opacity: 0.4;
+}
+.tile.drop-target,
+.trail button.drop-target {
+  background: #1c2a3d;
+  border-color: var(--accent);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.tile.drop-target .frame {
+  color: var(--accent);
+}
+.drag-ghost {
+  position: fixed;
+  top: -100px;
+  left: 0;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+  font-size: 12px;
 }
 .tile .frame {
   position: relative;
@@ -193,6 +237,39 @@ button.link:disabled {
 }
 .stage .photo.loading {
   opacity: 0;
+}
+.stage .photo {
+  transform-origin: center;
+  will-change: transform;
+  user-select: none;
+}
+.stage .photo.zoomed {
+  cursor: grab;
+}
+.stage .photo.panning {
+  cursor: grabbing;
+}
+.zoom-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 6px;
+  background: rgba(29, 29, 29, 0.85);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  backdrop-filter: blur(8px);
+}
+.zoom-bar button.icon {
+  min-width: 28px;
+  font-size: 13px;
+}
+.zoom-bar button.pct {
+  min-width: 52px;
+  font-variant-numeric: tabular-nums;
 }
 
 .info {

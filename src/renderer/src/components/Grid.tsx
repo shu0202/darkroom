@@ -1,9 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { FolderEntry, FolderListing, MediaEntry } from '../../../shared/types'
+import { startFileDrag, useFolderDrop } from '../lib/drag'
 import { thumbUrl } from '../lib/format'
 import { stockFor } from '../lib/stocks'
 import FilmArt from './FilmBox'
 import { LabelChips } from './Labels'
+
+const mod = navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl'
 
 interface Props {
   listing: FolderListing
@@ -11,11 +14,59 @@ interface Props {
   onOpenFolder(path: string): void
   onOpenFile(index: number): void
   onEditLabels(folder: FolderEntry, at: { x: number; y: number }): void
+  onMoveFiles(paths: string[], dest: string): void
 }
 
-export default function Grid({ listing, size, onOpenFolder, onOpenFile, onEditLabels }: Props): React.JSX.Element {
+export default function Grid({
+  listing,
+  size,
+  onOpenFolder,
+  onOpenFile,
+  onEditLabels,
+  onMoveFiles
+}: Props): React.JSX.Element {
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
+  const [anchor, setAnchor] = useState<number | null>(null)
+  const [dragging, setDragging] = useState<ReadonlySet<string>>(new Set())
+  const { over, dropProps } = useFolderDrop(onMoveFiles)
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setSelected(new Set())
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
   if (!listing.folders.length && !listing.files.length) {
     return <div className="empty">This folder has no photos or subfolders.</div>
+  }
+
+  // ⌘/Ctrl-click adds or removes one photo, Shift-click selects a range, a plain click opens the photo
+  const clickFile = (e: React.MouseEvent, i: number): void => {
+    const path = listing.files[i].path
+    if (e.metaKey || e.ctrlKey) {
+      const next = new Set(selected)
+      if (!next.delete(path)) next.add(path)
+      setSelected(next)
+      setAnchor(i)
+    } else if (e.shiftKey) {
+      const from = Math.min(anchor ?? i, i)
+      const to = Math.max(anchor ?? i, i)
+      setSelected(new Set(listing.files.slice(from, to + 1).map((f) => f.path)))
+    } else {
+      setSelected(new Set())
+      onOpenFile(i)
+    }
+  }
+
+  // Dragging a selected photo takes the whole selection with it
+  const dragFile = (e: React.DragEvent, f: MediaEntry): void => {
+    const paths = selected.has(f.path)
+      ? listing.files.filter((x) => selected.has(x.path)).map((x) => x.path)
+      : [f.path]
+    startFileDrag(e, paths)
+    setDragging(new Set(paths))
   }
 
   return (
@@ -25,13 +76,14 @@ export default function Grid({ listing, size, onOpenFolder, onOpenFile, onEditLa
         return (
           <button
             key={f.path}
-            className="tile folder"
-            title={`${f.name}\nRight-click to edit labels`}
+            className={over === f.path ? 'tile folder drop-target' : 'tile folder'}
+            title={`${f.name}\nRight-click to edit labels · Drop photos here to move them`}
             onClick={() => onOpenFolder(f.path)}
             onContextMenu={(e) => {
               e.preventDefault()
               onEditLabels(f, { x: e.clientX, y: e.clientY })
             }}
+            {...dropProps(f.path)}
           >
             {stock ? (
               <div className="frame film">
@@ -48,7 +100,18 @@ export default function Grid({ listing, size, onOpenFolder, onOpenFile, onEditLa
         )
       })}
       {listing.files.map((f, i) => (
-        <button key={f.path} className="tile" onClick={() => onOpenFile(i)} title={f.name}>
+        <button
+          key={f.path}
+          className={['tile', selected.has(f.path) && 'selected', dragging.has(f.path) && 'dragging']
+            .filter(Boolean)
+            .join(' ')}
+          title={`${f.name}\nDrag onto a folder to move · ${mod}-click or Shift-click to select more`}
+          aria-pressed={selected.has(f.path)}
+          draggable
+          onClick={(e) => clickFile(e, i)}
+          onDragStart={(e) => dragFile(e, f)}
+          onDragEnd={() => setDragging(new Set())}
+        >
           <div className="frame">
             <Thumb file={f} />
             {f.kind === 'raw' && <span className="badge">{f.ext.toUpperCase()}</span>}
@@ -63,7 +126,16 @@ export default function Grid({ listing, size, onOpenFolder, onOpenFile, onEditLa
 function Thumb({ file }: { file: MediaEntry }): React.JSX.Element {
   const [failed, setFailed] = useState(false)
   if (failed) return <span className="muted small">No preview</span>
-  return <img src={thumbUrl(file)} loading="lazy" decoding="async" alt="" onError={() => setFailed(true)} />
+  return (
+    <img
+      src={thumbUrl(file)}
+      loading="lazy"
+      decoding="async"
+      alt=""
+      draggable={false}
+      onError={() => setFailed(true)}
+    />
+  )
 }
 
 function FolderIcon(): React.JSX.Element {

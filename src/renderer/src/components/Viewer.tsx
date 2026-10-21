@@ -1,6 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { MediaEntry, PhotoMeta } from '../../../shared/types'
 import { formatBytes, formatShutter, previewUrl, thumbUrl } from '../lib/format'
+import { usePanZoom } from '../lib/zoom'
+
+const mod = navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl'
 
 interface Props {
   files: MediaEntry[]
@@ -14,6 +17,11 @@ export default function Viewer({ files, index, onIndex, onClose }: Props): React
   const [loaded, setLoaded] = useState(false)
   const [failed, setFailed] = useState(false)
   const [meta, setMeta] = useState<PhotoMeta | null>(null)
+  const stageRef = useRef<HTMLDivElement>(null)
+  const imgRef = useRef<HTMLImageElement>(null)
+  const zoom = usePanZoom(stageRef, imgRef, file.path)
+
+  useEffect(() => window.api.onZoom(zoom.command), [zoom.command])
 
   useEffect(() => {
     setLoaded(false)
@@ -63,20 +71,53 @@ export default function Viewer({ files, index, onIndex, onClose }: Props): React
 
   return (
     <div className="viewer" role="dialog" aria-label={file.name}>
-      <div className="stage" onClick={onClose}>
+      <div
+        ref={stageRef}
+        className="stage"
+        onClick={() => {
+          if (!zoom.wasPan()) onClose()
+        }}
+      >
         {!loaded && !failed && <img className="placeholder" src={thumbUrl(file)} alt="" />}
         {failed ? (
           <p className="muted">This file has no preview the app can read yet.</p>
         ) : (
           <img
             key={file.path}
-            className={loaded ? 'photo' : 'photo loading'}
+            ref={imgRef}
+            className={[
+              'photo',
+              !loaded && 'loading',
+              zoom.zoomed && 'zoomed',
+              zoom.panning && 'panning'
+            ]
+              .filter(Boolean)
+              .join(' ')}
+            style={zoom.style}
             src={previewUrl(file)}
             alt={file.name}
+            draggable={false}
             onLoad={() => setLoaded(true)}
             onError={() => setFailed(true)}
             onClick={(e) => e.stopPropagation()}
+            {...zoom.handlers}
           />
+        )}
+        {loaded && zoom.actual !== null && (
+          <div className="zoom-bar" onClick={(e) => e.stopPropagation()}>
+            <button className="icon" aria-label="Zoom out" disabled={!zoom.zoomed} onClick={() => zoom.command('out')}>
+              −
+            </button>
+            <button className="icon pct" title="Actual size" onClick={() => zoom.command('actual')}>
+              {Math.round(zoom.actual * 100)}%
+            </button>
+            <button className="icon" aria-label="Zoom in" onClick={() => zoom.command('in')}>
+              +
+            </button>
+            <button className="icon" disabled={!zoom.zoomed} onClick={() => zoom.command('fit')}>
+              Fit
+            </button>
+          </div>
         )}
       </div>
 
@@ -89,6 +130,9 @@ export default function Viewer({ files, index, onIndex, onClose }: Props): React
         </div>
         <p className="muted small">
           {index + 1} of {files.length} · ← → to browse, Esc to close
+        </p>
+        <p className="muted small">
+          Pinch or {mod}+ / {mod}− to zoom · drag or scroll to pan · double-click for actual size
         </p>
         <dl>
           {rows
