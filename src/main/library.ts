@@ -1,0 +1,59 @@
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import type { FolderEntry, FolderListing, MediaEntry } from '../shared/types'
+import { assertAllowed, rootFor } from './access'
+import { extOf, kindOf } from './formats'
+import { loadLabels } from './labels'
+
+const byName = (a: { name: string }, b: { name: string }): number =>
+  a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
+
+export async function listFolder(dir: unknown): Promise<FolderListing> {
+  const abs = assertAllowed(dir)
+  const root = rootFor(abs)!
+  const dirents = await fs.readdir(abs, { withFileTypes: true })
+  const labels = await loadLabels()
+
+  const folders: FolderEntry[] = []
+  const pending: Promise<MediaEntry | null>[] = []
+
+  for (const d of dirents) {
+    if (d.name.startsWith('.')) continue
+    const full = path.join(abs, d.name)
+    if (d.isDirectory()) {
+      folders.push({ name: d.name, path: full, labels: labels[full] })
+      continue
+    }
+    if (!d.isFile()) continue
+    const ext = extOf(d.name)
+    const kind = kindOf(ext)
+    if (!kind) continue
+    pending.push(
+      fs.stat(full).then(
+        (s) => ({ name: d.name, path: full, ext, kind, size: s.size, mtimeMs: s.mtimeMs }),
+        () => null
+      )
+    )
+  }
+
+  const files = (await Promise.all(pending)).filter((f): f is MediaEntry => f !== null)
+
+  const trail: FolderEntry[] = [{ name: path.basename(root) || root, path: root }]
+  const rel = path.relative(root, abs)
+  if (rel) {
+    let cur = root
+    for (const part of rel.split(path.sep)) {
+      cur = path.join(cur, part)
+      trail.push({ name: part, path: cur })
+    }
+  }
+
+  return {
+    path: abs,
+    root,
+    trail,
+    folders: folders.sort(byName),
+    files: files.sort(byName),
+    labels: labels[abs] ?? []
+  }
+}

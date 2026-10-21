@@ -1,0 +1,25 @@
+import type { MediaEntry } from '../../../shared/types'
+
+// mtime busts the browser cache when a file changes on disk
+const photoUrl = (variant: 'thumb' | 'preview', f: MediaEntry): string =>
+  `photo://${variant}/?p=${encodeURIComponent(f.path)}&v=${Math.round(f.mtimeMs)}`
+
+export const thumbUrl = (f: MediaEntry): string => photoUrl('thumb', f)
+export const previewUrl = (f: MediaEntry): string => photoUrl('preview', f)
+
+export function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`
+  const units = ['KB', 'MB', 'GB']
+  let v = n / 1024
+  let i = 0
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024
+    i++
+  }
+  return `${v.toFixed(v < 10 ? 1 : 0)} ${units[i]}`
+}
+
+export function formatShutter(s?: number): string | undefined {
+  if (!s) return undefined
+  return s >= 1 ? `${s}s` : `1/${Math.round(1 / s)}s`
+}

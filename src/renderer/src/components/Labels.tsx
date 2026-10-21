@@ -1,0 +1,118 @@
+import { useEffect, useRef, useState } from 'react'
+
+const POPOVER_WIDTH = 280
+
+// The same label always gets the same color
+function labelStyle(label: string): React.CSSProperties {
+  let h = 0
+  for (const c of label.toLowerCase()) h = (h * 31 + c.charCodeAt(0)) >>> 0
+  return { '--hue': h % 360 } as React.CSSProperties
+}
+
+const sameLabel = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
+
+export function LabelChips({ labels }: { labels?: string[] }): React.JSX.Element | null {
+  if (!labels?.length) return null
+  return (
+    <span className="chips">
+      {labels.map((l) => (
+        <span key={l} className="chip" style={labelStyle(l)}>
+          {l}
+        </span>
+      ))}
+    </span>
+  )
+}
+
+interface PopoverProps {
+  title: string
+  labels: string[]
+  /** Labels used on other folders, offered as suggestions */
+  known: string[]
+  at: { x: number; y: number }
+  onChange(labels: string[]): void
+  onClose(): void
+}
+
+export function LabelPopover({ title, labels, known, at, onChange, onClose }: PopoverProps): React.JSX.Element {
+  const [draft, setDraft] = useState('')
+  const ref = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const onDown = (e: MouseEvent): void => {
+      if (!ref.current?.contains(e.target as Node)) onClose()
+    }
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('mousedown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('mousedown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [onClose])
+
+  const add = (raw: string): void => {
+    const label = raw.trim().replace(/\s+/g, ' ')
+    setDraft('')
+    if (label && !labels.some((l) => sameLabel(l, label))) onChange([...labels, label])
+  }
+  const remove = (label: string): void => onChange(labels.filter((l) => l !== label))
+
+  const query = draft.trim().toLowerCase()
+  const suggestions = known
+    .filter((k) => !labels.some((l) => sameLabel(l, k)) && k.toLowerCase().includes(query))
+    .slice(0, 12)
+
+  // Keep the popover inside the window
+  const style = {
+    left: Math.max(8, Math.min(at.x, window.innerWidth - POPOVER_WIDTH - 8)),
+    top: Math.max(8, Math.min(at.y, window.innerHeight - 220)),
+    width: POPOVER_WIDTH
+  }
+
+  return (
+    <div ref={ref} className="popover" style={style} role="dialog" aria-label={`Labels for ${title}`}>
+      <div className="muted small popover-head" title={title}>
+        Labels · {title}
+      </div>
+      <div className="chips editable">
+        {labels.map((l) => (
+          <span key={l} className="chip" style={labelStyle(l)}>
+            {l}
+            <button className="icon" aria-label={`Remove ${l}`} onClick={() => remove(l)}>
+              ×
+            </button>
+          </span>
+        ))}
+        <input
+          autoFocus
+          value={draft}
+          maxLength={40}
+          placeholder={labels.length ? 'Add…' : 'Add a label…'}
+          aria-label="New label"
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              add(draft)
+            } else if (e.key === 'Backspace' && !draft && labels.length) {
+              remove(labels[labels.length - 1])
+            }
+          }}
+        />
+      </div>
+      {suggestions.length > 0 && (
+        <div className="chips">
+          {suggestions.map((s) => (
+            <button key={s} className="chip suggestion" style={labelStyle(s)} onClick={() => add(s)}>
+              + {s}
+            </button>
+          ))}
+        </div>
+      )}
+      <p className="muted small hint">Enter to add · Backspace to remove the last · Esc to close</p>
+    </div>
+  )
+}

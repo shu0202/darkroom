@@ -1,0 +1,21 @@
+appId: local.darkroom
+productName: Darkroom
+directories:
+  buildResources: build
+  output: dist
+files:
+  - out/**
+  - package.json
+# sharp ships native binaries; they must live outside the asar archive
+asarUnpack:
+  - '**/node_modules/sharp/**'
+  - '**/node_modules/@img/**'
+mac:
+  target: dmg
+  category: public.app-category.photography
+  identity: null
+win:
+  target: nsis
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true

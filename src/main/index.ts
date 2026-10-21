@@ -1,0 +1,200 @@
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'electron'
+import { allowRoot, assertAllowed } from './access'
+import { extOf, kindOf } from './formats'
+import { getMeta, getPreview, getThumb } from './images'
+import { allLabels, setLabels } from './labels'
+import { listFolder } from './library'
+import { buildMenu } from './menu'
+import { loadSettings, saveSettings } from './settings'
+import type { FolderListing } from '../shared/types'
+
+const MAX_RECENT = 10
+
+// photo://thumb/?p=<path>  and  photo://preview/?p=<path>
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'photo', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
+])
+
+let win: BrowserWindow | null = null
+let currentRoot: string | null = null
+
+async function refreshMenu(): Promise<void> {
+  const { recent = [] } = await loadSettings()
+  buildMenu(
+    { recent, hasFolder: currentRoot !== null },
+    {
+      openFolder: () => void fromMenu(pickFolder),
+      openRecent: (dir) => void fromMenu(() => openRecent(dir)),
+      clearRecent: () => void clearRecent(),
+      closeFolder: () => void closeFolder()
+    }
+  )
+}
+
+/** Runs a menu action and pushes the result to the window, like the renderer had asked for it. */
+async function fromMenu(task: () => Promise<FolderListing | null>): Promise<void> {
+  if (!win) createWindow()
+  const listing = await task()
+  if (listing) win?.webContents.send('library:opened', listing)
+}
+
+async function openRoot(dir: string): Promise<FolderListing> {
+  const root = allowRoot(dir)
+  const listing = await listFolder(root)
+  const { recent = [] } = await loadSettings()
+  await saveSettings({
+    lastRoot: root,
+    lastFolder: root,
+    recent: [root, ...recent.filter((r) => r !== root)].slice(0, MAX_RECENT)
+  })
+  app.addRecentDocument(root)
+  currentRoot = root
+  await refreshMenu()
+  return listing
+}
+
+async function pickFolder(): Promise<FolderListing | null> {
+  const opts: Electron.OpenDialogOptions = { properties: ['openDirectory', 'createDirectory'] }
+  const res = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+  if (res.canceled || !res.filePaths[0]) return null
+  return openRoot(res.filePaths[0])
+}
+
+async function openRecent(dir: string): Promise<FolderListing | null> {
+  try {
+    return await openRoot(dir)
+  } catch {
+    const { recent = [] } = await loadSettings()
+    await saveSettings({ recent: recent.filter((r) => r !== dir) })
+    await refreshMenu()
+    const opts: Electron.MessageBoxOptions = {
+      type: 'warning',
+      message: 'Folder not found',
+      detail: `${dir} was moved or deleted. It is removed from the recent list.`
+    }
+    if (win) await dialog.showMessageBox(win, opts)
+    else await dialog.showMessageBox(opts)
+    return null
+  }
+}
+
+async function clearRecent(): Promise<void> {
+  await saveSettings({ recent: [] })
+  app.clearRecentDocuments()
+  await refreshMenu()
+}
+
+async function closeFolder(): Promise<void> {
+  currentRoot = null
+  await saveSettings({ lastRoot: undefined, lastFolder: undefined })
+  win?.webContents.send('library:closed')
+  await refreshMenu()
+}
+
+function createWindow(): void {
+  win = new BrowserWindow({
+    width: 1440,
+    height: 920,
+    minWidth: 900,
+    minHeight: 600,
+    show: false,
+    backgroundColor: '#141414',
+    title: 'Darkroom',
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      sandbox: true
+    }
+  })
+
+  win.once('ready-to-show', () => win?.show())
+  win.on('closed', () => {
+    win = null
+  })
+
+  // Open external links in the default browser, never inside the app
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith('https:')) void shell.openExternal(url)
+    return { action: 'deny' }
+  })
+
+  if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) {
+    void win.loadURL(process.env.ELECTRON_RENDERER_URL)
+  } else {
+    void win.loadFile(path.join(__dirname, '../renderer/index.html'))
+  }
+}
+
+function registerPhotoProtocol(): void {
+  protocol.handle('photo', async (req) => {
+    try {
+      const url = new URL(req.url)
+      const file = assertAllowed(url.searchParams.get('p'))
+      const kind = kindOf(extOf(file))
+      if (!kind) return new Response('Unsupported file', { status: 415 })
+
+      let target: string | null
+      if (url.hostname === 'thumb') target = await getThumb(file, kind)
+      else if (url.hostname === 'preview') target = (await getPreview(file, kind)) ?? file
+      else return new Response('Not found', { status: 404 })
+
+      return net.fetch(pathToFileURL(target).toString())
+    } catch (err) {
+      return new Response(String(err), { status: 500 })
+    }
+  })
+}
+
+function registerIpc(): void {
+  ipcMain.handle('library:open', () => pickFolder())
+
+  ipcMain.handle('library:list', async (_e, dir: unknown) => {
+    const listing = await listFolder(dir)
+    await saveSettings({ lastFolder: listing.path })
+    return listing
+  })
+
+  ipcMain.handle('library:restore', async () => {
+    const { lastRoot, lastFolder } = await loadSettings()
+    if (!lastRoot) return null
+    allowRoot(lastRoot)
+    for (const dir of [lastFolder, lastRoot]) {
+      if (!dir) continue
+      try {
+        const listing = await listFolder(dir)
+        currentRoot = listing.root
+        await refreshMenu()
+        return listing
+      } catch {
+        // folder moved or deleted; try the next one
+      }
+    }
+    return null
+  })
+
+  ipcMain.handle('photo:meta', async (_e, file: unknown) => {
+    const abs = assertAllowed(file)
+    const kind = kindOf(extOf(abs))
+    return kind ? getMeta(abs, kind) : null
+  })
+
+  ipcMain.handle('labels:set', (_e, dir: unknown, labels: unknown) => setLabels(assertAllowed(dir), labels))
+  ipcMain.handle('labels:all', () => allLabels())
+}
+
+app.whenReady().then(() => {
+  registerPhotoProtocol()
+  registerIpc()
+  void refreshMenu()
+  createWindow()
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  })
+})
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit()
+})
