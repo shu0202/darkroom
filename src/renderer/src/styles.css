@@ -332,3 +332,28 @@ button.label-edit:hover {
   margin: 0;
   font-size: 11px;
 }
+
+.tile.folder .frame.film {
+  background: none;
+}
+.canister {
+  width: 100%;
+  height: auto;
+}
+.popover .stocks {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+}
+button.stock {
+  padding: 3px;
+  background: none;
+  border-color: transparent;
+}
+button.stock:hover {
+  background: var(--tile);
+}
+button.stock.selected {
+  border-color: var(--accent);
+  background: var(--tile);
+}

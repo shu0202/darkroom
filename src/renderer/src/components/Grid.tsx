@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import type { FolderEntry, FolderListing, MediaEntry } from '../../../shared/types'
 import { thumbUrl } from '../lib/format'
+import { stockFor } from '../lib/stocks'
+import Canister from './Canister'
 import { LabelChips } from './Labels'
 
 interface Props {
@@ -18,24 +20,33 @@ export default function Grid({ listing, size, onOpenFolder, onOpenFile, onEditLa
 
   return (
     <main className="grid" style={{ '--thumb': `${size}px` } as React.CSSProperties}>
-      {listing.folders.map((f) => (
-        <button
-          key={f.path}
-          className="tile folder"
-          title={`${f.name}\nRight-click to edit labels`}
-          onClick={() => onOpenFolder(f.path)}
-          onContextMenu={(e) => {
-            e.preventDefault()
-            onEditLabels(f, { x: e.clientX, y: e.clientY })
-          }}
-        >
-          <div className="frame">
-            <FolderIcon />
-          </div>
-          <span className="name">{f.name}</span>
-          <LabelChips labels={f.labels} />
-        </button>
-      ))}
+      {listing.folders.map((f) => {
+        const stock = stockFor(f.labels)
+        return (
+          <button
+            key={f.path}
+            className="tile folder"
+            title={`${f.name}\nRight-click to edit labels`}
+            onClick={() => onOpenFolder(f.path)}
+            onContextMenu={(e) => {
+              e.preventDefault()
+              onEditLabels(f, { x: e.clientX, y: e.clientY })
+            }}
+          >
+            {stock ? (
+              <div className="frame film">
+                <Canister stock={stock} />
+              </div>
+            ) : (
+              <div className="frame">
+                <FolderIcon />
+              </div>
+            )}
+            <span className="name">{f.name}</span>
+            <LabelChips labels={f.labels} />
+          </button>
+        )
+      })}
       {listing.files.map((f, i) => (
         <button key={f.path} className="tile" onClick={() => onOpenFile(i)} title={f.name}>
           <div className="frame">
