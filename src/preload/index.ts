@@ -8,6 +8,7 @@ const api: DarkroomApi = {
   getMeta: (path) => ipcRenderer.invoke('photo:meta', path),
   setLabels: (path, labels) => ipcRenderer.invoke('labels:set', path, labels),
   allLabels: () => ipcRenderer.invoke('labels:all'),
+  moveFiles: (files, dest) => ipcRenderer.invoke('files:move', files, dest),
   onFolderOpened: (cb) => {
     const listener = (_e: IpcRendererEvent, listing: FolderListing): void => cb(listing)
     ipcRenderer.on('library:opened', listener)

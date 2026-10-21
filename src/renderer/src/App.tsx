@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { FolderEntry, FolderListing } from '../../shared/types'
+import type { FolderEntry, FolderListing, MoveResult } from '../../shared/types'
 import Grid from './components/Grid'
 import { LabelChips, LabelPopover } from './components/Labels'
 import Viewer from './components/Viewer'
+import { useFolderDrop } from './lib/drag'
 
 const shortcut = navigator.userAgent.includes('Mac') ? '⌘O' : 'Ctrl+O'
 
@@ -12,6 +13,16 @@ interface LabelTarget {
   at: { x: number; y: number }
 }
 
+interface MoveNotice {
+  text: string
+  /** Moves the photos back to the folder they came from */
+  undo?(): void
+}
+
+const NOTICE_MS = 10_000
+const photos = (n: number): string => `${n} photo${n === 1 ? '' : 's'}`
+const nameOf = (dir: string): string => dir.split(/[\\/]/).filter(Boolean).at(-1) ?? dir
+
 export default function App(): React.JSX.Element {
   const [listing, setListing] = useState<FolderListing | null>(null)
   const [openIndex, setOpenIndex] = useState<number | null>(null)
@@ -20,6 +31,7 @@ export default function App(): React.JSX.Element {
   const [ready, setReady] = useState(false)
   const [knownLabels, setKnownLabels] = useState<string[]>([])
   const [labelTarget, setLabelTarget] = useState<LabelTarget | null>(null)
+  const [notice, setNotice] = useState<MoveNotice | null>(null)
 
   const load = useCallback(async (task: () => Promise<FolderListing | null>) => {
     setError(null)
@@ -29,6 +41,7 @@ export default function App(): React.JSX.Element {
         setListing(next)
         setOpenIndex(null)
         setLabelTarget(null)
+        setNotice(null)
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -48,6 +61,7 @@ export default function App(): React.JSX.Element {
       setOpenIndex(null)
       setLabelTarget(null)
       setError(null)
+      setNotice(null)
     })
     return () => {
       offOpened()
@@ -59,8 +73,45 @@ export default function App(): React.JSX.Element {
     document.title = listing ? `${listing.trail.at(-1)?.name} — Darkroom` : 'Darkroom'
   }, [listing])
 
+  useEffect(() => {
+    if (!notice) return
+    const t = setTimeout(() => setNotice(null), NOTICE_MS)
+    return () => clearTimeout(t)
+  }, [notice])
+
   const openFolder = (): void => void load(() => window.api.openFolder())
   const goTo = (dir: string): void => void load(() => window.api.listFolder(dir))
+
+  // Photos are only dragged out of the folder on screen, so that is where Undo puts them back
+  const moveFiles = async (paths: string[], dest: string, undoTo?: string): Promise<void> => {
+    if (!listing) return
+    const here = listing.path
+    let result: MoveResult
+    try {
+      result = await window.api.moveFiles(paths, dest)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+      return
+    }
+    await load(() => window.api.listFolder(here))
+    const { moved, skipped } = result
+    if (skipped.length) {
+      const reasons = [...new Set(skipped.map((s) => s.reason))].join(' · ')
+      setError(`${photos(skipped.length)} not moved: ${reasons}`)
+    }
+    if (!moved.length) return
+    if (undoTo) {
+      setNotice({ text: `Moved ${photos(moved.length)} back` })
+    } else {
+      const back = moved.map((m) => m.to)
+      setNotice({
+        text: `Moved ${photos(moved.length)} to ${nameOf(dest)}`,
+        undo: () => void moveFiles(back, here, here)
+      })
+    }
+  }
+  const dropOnFolder = (paths: string[], dest: string): void => void moveFiles(paths, dest)
+  const trailDrop = useFolderDrop(dropOnFolder)
 
   const applyLabels = (dir: string, labels: string[]): void =>
     setListing((l) =>
@@ -99,9 +150,10 @@ export default function App(): React.JSX.Element {
               <span key={t.path}>
                 {i > 0 && <span className="sep">/</span>}
                 <button
-                  className="link"
+                  className={trailDrop.over === t.path ? 'link drop-target' : 'link'}
                   disabled={i === listing.trail.length - 1}
                   onClick={() => goTo(t.path)}
+                  {...trailDrop.dropProps(t.path)}
                 >
                   {t.name}
                 </button>
@@ -138,14 +190,29 @@ export default function App(): React.JSX.Element {
       )}
 
       {error && <div className="error">{error}</div>}
+      {notice && (
+        <div className="notice" role="status">
+          <span>{notice.text}</span>
+          {notice.undo && (
+            <button className="link" onClick={notice.undo}>
+              Undo
+            </button>
+          )}
+          <button className="icon" aria-label="Dismiss" onClick={() => setNotice(null)}>
+            ×
+          </button>
+        </div>
+      )}
 
       {listing ? (
         <Grid
+          key={listing.path}
           listing={listing}
           size={thumbSize}
           onOpenFolder={goTo}
           onOpenFile={setOpenIndex}
           onEditLabels={editLabels}
+          onMoveFiles={dropOnFolder}
         />
       ) : (
         ready && (

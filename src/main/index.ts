@@ -7,6 +7,7 @@ import { getMeta, getPreview, getThumb } from './images'
 import { allLabels, setLabels } from './labels'
 import { listFolder } from './library'
 import { buildMenu } from './menu'
+import { moveFiles } from './move'
 import { loadSettings, saveSettings } from './settings'
 import type { FolderListing } from '../shared/types'
 
@@ -182,6 +183,7 @@ function registerIpc(): void {
 
   ipcMain.handle('labels:set', (_e, dir: unknown, labels: unknown) => setLabels(assertAllowed(dir), labels))
   ipcMain.handle('labels:all', () => allLabels())
+  ipcMain.handle('files:move', (_e, files: unknown, dest: unknown) => moveFiles(files, dest))
 }
 
 app.whenReady().then(() => {
