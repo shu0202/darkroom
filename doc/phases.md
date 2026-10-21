@@ -31,6 +31,7 @@ Rules:
 - [x] RAW preview from the embedded JPEG
 - [x] Native File menu: Open Folder… (⌘O), Open Recent, Clear Recently Opened, Close Folder
 - [x] Folder labels (right-click a folder tile, or **+ Label** in the toolbar), saved in `labels.json` in the user-data folder
+- [x] Film canister tiles: a folder with a film stock label (for example `Portra 400`) shows a square with that stock's box design, and the canister on hover
 - [x] Node version check before `dev` / `build`; Electron binary downloads on `npm install`
 
 Open items:

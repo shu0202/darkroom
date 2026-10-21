@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import { STOCKS, stockFor, stockMatches, stockOf, type FilmStock } from '../lib/stocks'
+import FilmArt from './FilmBox'
 
 const POPOVER_WIDTH = 280
 
@@ -60,6 +62,16 @@ export function LabelPopover({ title, labels, known, at, onChange, onClose }: Po
   }
   const remove = (label: string): void => onChange(labels.filter((l) => l !== label))
 
+  // A folder has one film stock: picking one replaces the old stock label, picking it again clears it
+  const current = stockFor(labels)
+  const pickStock = (stock: FilmStock): void => {
+    const rest = labels.filter((l) => !stockOf(l))
+    onChange(stock.id === current?.id ? rest : [stock.label, ...rest])
+  }
+
+  // Typing filters the stocks too; the selected one stays visible
+  const stocks = STOCKS.filter((s) => s.id === current?.id || stockMatches(s, draft))
+
   const query = draft.trim().toLowerCase()
   const suggestions = known
     .filter((k) => !labels.some((l) => sameLabel(l, k)) && k.toLowerCase().includes(query))
@@ -68,7 +80,7 @@ export function LabelPopover({ title, labels, known, at, onChange, onClose }: Po
   // Keep the popover inside the window
   const style = {
     left: Math.max(8, Math.min(at.x, window.innerWidth - POPOVER_WIDTH - 8)),
-    top: Math.max(8, Math.min(at.y, window.innerHeight - 220)),
+    top: Math.max(8, Math.min(at.y, window.innerHeight - 400)),
     width: POPOVER_WIDTH
   }
 
@@ -112,6 +124,21 @@ export function LabelPopover({ title, labels, known, at, onChange, onClose }: Po
           ))}
         </div>
       )}
+      <div className="muted small">Film stock</div>
+      {stocks.length === 0 && <div className="muted small">No film stock matches “{draft.trim()}”</div>}
+      <div className="stocks">
+        {stocks.map((s) => (
+          <button
+            key={s.id}
+            className={s.id === current?.id ? 'stock selected' : 'stock'}
+            title={s.id === current?.id ? `${s.label} (click to remove)` : s.label}
+            aria-pressed={s.id === current?.id}
+            onClick={() => pickStock(s)}
+          >
+            <FilmArt stock={s} />
+          </button>
+        ))}
+      </div>
       <p className="muted small hint">Enter to add · Backspace to remove the last · Esc to close</p>
     </div>
   )
