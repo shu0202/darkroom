@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { STOCKS, stockFor, stockMatches, stockOf, type FilmStock } from '../lib/stocks'
-import Canister from './Canister'
+import FilmArt from './FilmBox'
 
 const POPOVER_WIDTH = 280
 
@@ -135,7 +135,7 @@ export function LabelPopover({ title, labels, known, at, onChange, onClose }: Po
             aria-pressed={s.id === current?.id}
             onClick={() => pickStock(s)}
           >
-            <Canister stock={s} />
+            <FilmArt stock={s} />
           </button>
         ))}
       </div>

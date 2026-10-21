@@ -336,9 +336,40 @@ button.label-edit:hover {
 .tile.folder .frame.film {
   background: none;
 }
-.canister {
+.canister,
+.film-box {
   width: 100%;
   height: auto;
+}
+
+/* The film box shows first; on hover the canister comes out of it */
+.film-art {
+  display: grid;
+  width: 100%;
+}
+.film-art > svg {
+  grid-area: 1 / 1;
+  transition:
+    opacity 0.25s ease,
+    transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.film-art .canister {
+  opacity: 0;
+  transform: translateY(14%) scale(0.8);
+}
+:is(.tile, button.stock):is(:hover, :focus-visible) .film-art .canister {
+  opacity: 1;
+  transform: none;
+}
+:is(.tile, button.stock):is(:hover, :focus-visible) .film-art .film-box {
+  opacity: 0;
+  transform: translateY(-8%) scale(0.9);
+}
+@media (prefers-reduced-motion: reduce) {
+  .film-art > svg {
+    transition: opacity 0.15s linear;
+    transform: none !important;
+  }
 }
 .popover .stocks {
   display: grid;

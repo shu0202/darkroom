@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { FolderEntry, FolderListing, MediaEntry } from '../../../shared/types'
 import { thumbUrl } from '../lib/format'
 import { stockFor } from '../lib/stocks'
-import Canister from './Canister'
+import FilmArt from './FilmBox'
 import { LabelChips } from './Labels'
 
 interface Props {
@@ -35,7 +35,7 @@ export default function Grid({ listing, size, onOpenFolder, onOpenFile, onEditLa
           >
             {stock ? (
               <div className="frame film">
-                <Canister stock={stock} />
+                <FilmArt stock={stock} />
               </div>
             ) : (
               <div className="frame">
