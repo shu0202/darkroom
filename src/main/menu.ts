@@ -1,6 +1,6 @@
 import os from 'node:os'
 import { app, Menu, type MenuItemConstructorOptions } from 'electron'
-import type { ZoomCommand } from '../shared/types'
+import type { HistoryCommand, ZoomCommand } from '../shared/types'
 
 export interface MenuActions {
   openFolder(): void
@@ -8,6 +8,7 @@ export interface MenuActions {
   clearRecent(): void
   closeFolder(): void
   zoom(cmd: ZoomCommand): void
+  history(cmd: HistoryCommand): void
 }
 
 export interface MenuState {
@@ -44,7 +45,19 @@ export function buildMenu({ recent, hasFolder }: MenuState, actions: MenuActions
         isMac ? { role: 'close' } : { role: 'quit' }
       ]
     },
-    { role: 'editMenu' },
+    {
+      // Undo / Redo go to the renderer: text fields use the browser's undo, the editor uses its edit history
+      label: 'Edit',
+      submenu: [
+        { label: 'Undo', accelerator: 'CmdOrCtrl+Z', click: () => actions.history('undo') },
+        { label: 'Redo', accelerator: isMac ? 'Shift+CmdOrCtrl+Z' : 'CmdOrCtrl+Y', click: () => actions.history('redo') },
+        { type: 'separator' },
+        { role: 'cut' },
+        { role: 'copy' },
+        { role: 'paste' },
+        { role: 'selectAll' }
+      ]
+    },
     {
       // The zoom items zoom the photo in the viewer (or the thumbnails), not the whole page
       label: 'View',

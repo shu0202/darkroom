@@ -8,6 +8,7 @@ import type { MediaKind, PhotoMeta } from '../shared/types'
 
 const THUMB_EDGE = 480
 const TIFF_PREVIEW_EDGE = 4096
+const PROXY_EDGE = 2560
 
 // RAW files are 20–100 MB each; cap how many we hold in memory at once
 const MAX_JOBS = 3
@@ -150,6 +151,19 @@ export function getThumb(file: string, kind: MediaKind): Promise<string> {
     (await sourceImage(file, kind))
       .resize(THUMB_EDGE, THUMB_EDGE, { fit: 'inside', withoutEnlargement: true })
       .jpeg({ quality: 82, mozjpeg: true })
+      .toBuffer()
+  )
+}
+
+/**
+ * The image the editor works on: screen-sized so the GPU pipeline stays real-time.
+ * Full resolution is only for export. 4:4:4 chroma keeps color edges clean for color edits.
+ */
+export function getProxy(file: string, kind: MediaKind): Promise<string> {
+  return cached(file, `proxy${PROXY_EDGE}`, async () =>
+    (await sourceImage(file, kind))
+      .resize(PROXY_EDGE, PROXY_EDGE, { fit: 'inside', withoutEnlargement: true })
+      .jpeg({ quality: 95, chromaSubsampling: '4:4:4' })
       .toBuffer()
   )
 }

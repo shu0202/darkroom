@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { FolderEntry, FolderListing, MoveResult } from '../../shared/types'
 import Grid from './components/Grid'
 import { LabelChips, LabelPopover } from './components/Labels'
+import Editor from './components/Editor'
 import Viewer from './components/Viewer'
 import { useFolderDrop } from './lib/drag'
 
@@ -29,6 +30,7 @@ const nameOf = (dir: string): string => dir.split(/[\\/]/).filter(Boolean).at(-1
 export default function App(): React.JSX.Element {
   const [listing, setListing] = useState<FolderListing | null>(null)
   const [openIndex, setOpenIndex] = useState<number | null>(null)
+  const [editing, setEditing] = useState(false)
   const [thumbSize, setThumbSize] = useState(DEFAULT_THUMB)
   const [error, setError] = useState<string | null>(null)
   const [ready, setReady] = useState(false)
@@ -43,6 +45,7 @@ export default function App(): React.JSX.Element {
       if (next) {
         setListing(next)
         setOpenIndex(null)
+        setEditing(false)
         setLabelTarget(null)
         setNotice(null)
       }
@@ -62,6 +65,7 @@ export default function App(): React.JSX.Element {
     const offClosed = window.api.onFolderClosed(() => {
       setListing(null)
       setOpenIndex(null)
+      setEditing(false)
       setLabelTarget(null)
       setError(null)
       setNotice(null)
@@ -93,6 +97,17 @@ export default function App(): React.JSX.Element {
   }, [notice])
 
   const openFolder = (): void => void load(() => window.api.openFolder())
+  const openEditor = useCallback(() => setEditing(true), [])
+
+  // Keeps the grid's "edited" badge in step with the sidecar files
+  const markEdited = useCallback(
+    (path: string, edited: boolean) =>
+      setListing((l) => {
+        if (!l || !l.files.some((f) => f.path === path && Boolean(f.edited) !== edited)) return l
+        return { ...l, files: l.files.map((f) => (f.path === path ? { ...f, edited } : f)) }
+      }),
+    []
+  )
   const goTo = (dir: string): void => void load(() => window.api.listFolder(dir))
 
   // Photos are only dragged out of the folder on screen, so that is where Undo puts them back
@@ -196,6 +211,8 @@ export default function App(): React.JSX.Element {
             min={MIN_THUMB}
             max={MAX_THUMB}
             value={thumbSize}
+            // Fill from the left edge (-1 passes the knob inset) to the value
+            style={{ '--lo': -1, '--hi': (thumbSize - MIN_THUMB) / (MAX_THUMB - MIN_THUMB) } as React.CSSProperties}
             onChange={(e) => setThumbSize(Number(e.target.value))}
             aria-label="Thumbnail size"
           />
@@ -251,14 +268,21 @@ export default function App(): React.JSX.Element {
         />
       )}
 
-      {listing && openIndex !== null && (
+      {listing && openIndex !== null && listing.files[openIndex] && (editing ? (
+        <Editor
+          file={listing.files[openIndex]}
+          onClose={() => setEditing(false)}
+          onSaved={markEdited}
+        />
+      ) : (
         <Viewer
           files={listing.files}
           index={openIndex}
           onIndex={setOpenIndex}
           onClose={() => setOpenIndex(null)}
+          onEdit={openEditor}
         />
-      )}
+      ))}
     </div>
   )
 }

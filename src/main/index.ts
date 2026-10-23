@@ -3,19 +3,23 @@ import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'electron'
 import { allowRoot, assertAllowed } from './access'
 import { extOf, kindOf } from './formats'
-import { getMeta, getPreview, getThumb } from './images'
+import { getMeta, getPreview, getProxy, getThumb } from './images'
 import { allLabels, setLabels } from './labels'
 import { listFolder } from './library'
 import { buildMenu } from './menu'
 import { moveFiles } from './move'
 import { loadSettings, saveSettings } from './settings'
+import { loadEdit, saveEdit } from './sidecar'
 import type { FolderListing } from '../shared/types'
 
 const MAX_RECENT = 10
 
-// photo://thumb/?p=<path>  and  photo://preview/?p=<path>
+// photo://thumb/?p=<path>, photo://preview/?p=<path> and photo://proxy/?p=<path>
 protocol.registerSchemesAsPrivileged([
-  { scheme: 'photo', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
+  {
+    scheme: 'photo',
+    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true }
+  }
 ])
 
 let win: BrowserWindow | null = null
@@ -30,7 +34,8 @@ async function refreshMenu(): Promise<void> {
       openRecent: (dir) => void fromMenu(() => openRecent(dir)),
       clearRecent: () => void clearRecent(),
       closeFolder: () => void closeFolder(),
-      zoom: (cmd) => win?.webContents.send('view:zoom', cmd)
+      zoom: (cmd) => win?.webContents.send('view:zoom', cmd),
+      history: (cmd) => win?.webContents.send('edit:history', cmd)
     }
   )
 }
@@ -140,9 +145,15 @@ function registerPhotoProtocol(): void {
       let target: string | null
       if (url.hostname === 'thumb') target = await getThumb(file, kind)
       else if (url.hostname === 'preview') target = (await getPreview(file, kind)) ?? file
+      else if (url.hostname === 'proxy') target = await getProxy(file, kind)
       else return new Response('Not found', { status: 404 })
 
-      return net.fetch(pathToFileURL(target).toString())
+      const res = await net.fetch(pathToFileURL(target).toString())
+      if (url.hostname !== 'proxy') return res
+      // WebGL may only upload pixels from another origin when that origin allows it
+      const headers = new Headers(res.headers)
+      headers.set('Access-Control-Allow-Origin', '*')
+      return new Response(res.body, { status: res.status, headers })
     } catch (err) {
       return new Response(String(err), { status: 500 })
     }
@@ -185,6 +196,8 @@ function registerIpc(): void {
   ipcMain.handle('labels:set', (_e, dir: unknown, labels: unknown) => setLabels(assertAllowed(dir), labels))
   ipcMain.handle('labels:all', () => allLabels())
   ipcMain.handle('files:move', (_e, files: unknown, dest: unknown) => moveFiles(files, dest))
+  ipcMain.handle('edits:load', (_e, file: unknown) => loadEdit(file))
+  ipcMain.handle('edits:save', (_e, file: unknown, params: unknown) => saveEdit(file, params))
 }
 
 app.whenReady().then(() => {

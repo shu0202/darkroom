@@ -1,11 +1,13 @@
 import type { MediaEntry } from '../../../shared/types'
 
 // mtime busts the browser cache when a file changes on disk
-const photoUrl = (variant: 'thumb' | 'preview', f: MediaEntry): string =>
+const photoUrl = (variant: 'thumb' | 'preview' | 'proxy', f: MediaEntry): string =>
   `photo://${variant}/?p=${encodeURIComponent(f.path)}&v=${Math.round(f.mtimeMs)}`
 
 export const thumbUrl = (f: MediaEntry): string => photoUrl('thumb', f)
 export const previewUrl = (f: MediaEntry): string => photoUrl('preview', f)
+/** Screen-sized source for the editor; served with CORS so WebGL can read it */
+export const proxyUrl = (f: MediaEntry): string => photoUrl('proxy', f)
 
 export function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`

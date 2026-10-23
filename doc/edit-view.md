@@ -1,0 +1,75 @@
+# Edit View — Styling Brief
+
+Context for styling the Darkroom edit view. The view works; this brief is about the look only.
+
+## Where things are
+
+| File | What |
+|---|---|
+| `src/renderer/src/components/Editor.tsx` | Edit view markup: top bar, canvas stage, adjustments panel, `Section`, `Slider`, `SaveBadge` |
+| `src/renderer/src/styles.css` | All styles. Edit view rules are at the end, under `/* Edit view */` |
+| `src/renderer/src/components/CurveEditor.tsx` | Curves section: channel tabs + SVG curve graph |
+| `src/renderer/src/components/Viewer.tsx` | The **Edit** button (`button.primary` in the info panel) that opens the editor |
+| `src/renderer/src/components/Grid.tsx` | The edited badge (`.badge.edited`) on grid tiles |
+
+Theme tokens are on `:root` in `styles.css`: `--bg`, `--panel`, `--tile`, `--line`, `--text`, `--muted`, `--accent`, `--danger`. The app is dark only.
+
+## Layout
+
+```
+.editor                       fixed, full window, z-index 30, column flex
+├── header.editor-bar         Back · file name · save badge · spacer · Undo · Redo · Before · Reset all
+└── .editor-body              grid: 1fr | 300px
+    ├── .edit-stage           centers the canvas; also holds messages and the "Before" tag
+    │   ├── canvas.edit-canvas    (created in JS, not in JSX)
+    │   ├── p.edit-msg            "Loading…" or an error
+    │   └── span.compare-tag      shown while comparing
+    └── aside.edit-panel      scrolls
+        ├── section.edit-section × 5   White Balance · Tone · Curves · Color · Color Balance
+        │   ├── .edit-section-head     h3 + optional "Reset" (button.link.small)
+        │   └── label.slider …
+        │       ├── .slider-row        label text + value (span.muted)
+        │       └── input[type=range]  (+ .track-temp / .track-tint / .track-hue)
+        │   Curves has .curve-editor:
+        │     .curve-tabs → button.curve-tab (.active, --channel color, span.curve-dot when changed) + "Reset R" link
+        │     svg.curve-graph → g.curve-histogram (path.hist-r / .hist-g / .hist-b), .curve-grid, .curve-diagonal, path.curve-line (.other = other channels), circle.curve-point
+        │   Color Balance has 3 × .wheel (.wheel-head with .swatch, then Hue + Amount sliders)
+        └── p.hint
+```
+
+## States to style
+
+| State | Selector / where |
+|---|---|
+| Save status | `.save-badge` text is "Saving…" or "Saved"; `.save-badge.error-text` is "Not saved" (error in `title`) |
+| Comparing | `.editor-bar button.active` (Before button), `.compare-tag` visible |
+| Disabled | Undo / Redo / Reset all use `button:disabled` |
+| Group changed | the "Reset" link in `.edit-section-head` only renders when the group is not default |
+| Color wheel used | `.swatch` background is `hsl(hue 80% 55%)` when amount > 0, else transparent |
+| Gradient tracks | `.track-temp` (blue → orange), `.track-tint` (green → magenta), `.track-hue` (rainbow) with a custom white thumb |
+
+## Rules — do not break
+
+- **Canvas sizing.** The canvas has the proxy's pixel size (up to 2560 px). CSS only scales it down: keep `max-width: 100%; max-height: 100%` on `.edit-canvas`, and `min-width: 0; min-height: 0` on `.edit-stage`. Do not set `width` / `height` attributes or a fixed CSS size.
+- **Do not filter or blend the canvas** (CSS `filter`, `mix-blend-mode`, opacity). It must show the true pixel colors.
+- **Keep the background around the photo neutral** (grey / black). A colored surround changes how people judge color.
+- The canvas is created with `document.createElement`, so style it by class (`.edit-canvas`), not in JSX.
+- Keyboard: Esc, `\`, ⌘Z / ⇧⌘Z must keep working; do not add focus traps that catch them.
+- Sliders commit an undo step on `pointerup` / `keyup`. A custom slider must keep these events.
+- The curve graph uses pointer capture and `touch-action: none`; keep both, and keep it square (`aspect-ratio: 1`).
+- Window minimum size is 900 × 600. The layout must work there.
+
+## Ideas to consider
+
+- Collapsible sections, with the open state kept in `localStorage`.
+- A histogram at the top of the panel (needs pipeline support later).
+- Real color wheels in place of the hue + amount sliders.
+- A filmstrip of the folder at the bottom of the stage.
+
+## How to run
+
+```bash
+npm run dev
+```
+
+Open a folder, open a photo, then click **Edit** (or press **E**).

@@ -115,6 +115,11 @@ export default function Grid({
           <div className="frame">
             <Thumb file={f} />
             {f.kind === 'raw' && <span className="badge">{f.ext.toUpperCase()}</span>}
+            {f.edited && (
+              <span className="badge edited" title="Edited">
+                ✎
+              </span>
+            )}
           </div>
           <span className="name">{f.name}</span>
         </button>

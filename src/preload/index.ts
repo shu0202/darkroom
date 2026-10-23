@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import type { DarkroomApi, FolderListing, ZoomCommand } from '../shared/types'
+import type { DarkroomApi, FolderListing, HistoryCommand, ZoomCommand } from '../shared/types'
 
 const api: DarkroomApi = {
   openFolder: () => ipcRenderer.invoke('library:open'),
@@ -9,6 +9,13 @@ const api: DarkroomApi = {
   setLabels: (path, labels) => ipcRenderer.invoke('labels:set', path, labels),
   allLabels: () => ipcRenderer.invoke('labels:all'),
   moveFiles: (files, dest) => ipcRenderer.invoke('files:move', files, dest),
+  loadEdit: (path) => ipcRenderer.invoke('edits:load', path),
+  saveEdit: (path, params) => ipcRenderer.invoke('edits:save', path, params),
+  onHistory: (cb) => {
+    const listener = (_e: IpcRendererEvent, cmd: HistoryCommand): void => cb(cmd)
+    ipcRenderer.on('edit:history', listener)
+    return () => ipcRenderer.removeListener('edit:history', listener)
+  },
   onFolderOpened: (cb) => {
     const listener = (_e: IpcRendererEvent, listing: FolderListing): void => cb(listing)
     ipcRenderer.on('library:opened', listener)

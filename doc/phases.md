@@ -46,13 +46,19 @@ Open items:
 
 Estimate: 1–2 weeks.
 
-- [ ] Edit view: photo canvas plus an adjustments panel
-- [ ] GPU pipeline: float textures in linear light, one shader pass per group
-- [ ] Sidecar JSON: load, save, reset, undo / redo
-- [ ] Adjustments: exposure, brightness, contrast, white balance (temperature / tint), saturation, vibrance
-- [ ] Color balance (shadows / midtones / highlights)
+- [x] Edit view: photo canvas plus an adjustments panel (**Edit** button or **E** in the viewer, Esc to go back)
+- [x] GPU pipeline (`src/renderer/src/lib/gl`): WebGL2, sRGB source decoded to linear light, RGBA16F passes `develop → tone → color → output`
+- [x] Screen-sized proxy (`photo://proxy/`, 2560 px long edge, served with CORS for WebGL)
+- [x] Sidecar JSON (`<photo>.edit.json`, `version` field): autosave, atomic write, removed when all edits are reset
+- [x] Undo / redo (Edit menu, ⌘Z / ⇧⌘Z, buttons), reset per slider (double-click), per group and all
+- [x] Adjustments: exposure, brightness, contrast, white balance (temperature / tint, Bradford adaptation), saturation, vibrance
+- [x] Color balance (shadows / midtones / highlights: hue + amount)
+- [x] Tone curves: RGB master + red / green / blue, monotone cubic spline, 1024-entry GPU lookup table (`curves` pass after `tone`)
+- [x] R / G / B histogram behind the curve editor (input of the curves pass, counted on the GPU, updates 120 ms after the last change)
+- [x] Before / after compare (hold **\\** or the **Before** button)
+- [x] Edited badge in the grid; sidecars move together with their photos
+- [ ] Thumbnails and the viewer show the edited result (now they show the original)
 - [ ] Crop, rotate, straighten, flip
-- [ ] Before / after compare
 - [ ] Export: full-resolution render on the GPU, encode JPEG or 16-bit TIFF with `sharp`
 - [ ] **Presets**
   - [ ] Save a preset from selected groups (white balance, tone, color, …)
@@ -67,7 +73,7 @@ Example preset file:
 {
   "name": "Portra 400",
   "version": 1,
-  "groups": ["whiteBalance", "tone", "colorBalance"],
+  "groups": ["whiteBalance", "tone", "curves", "colorBalance"],
   "params": {
     "temperature": 5600,
     "tint": 4,
@@ -100,13 +106,19 @@ Estimate: 2–4 weeks.
 - [ ] Each mask has its own set of adjustments
 - [ ] Lightroom `.xmp` / `.lrtemplate` preset import (approximate mapping)
 
-## Phase 5 — Denoise and AI masks
+## Phase 5 — Denoise, AI masks and lens blur
 
-Estimate: open-ended.
+Estimate: open-ended. All AI tools share one `onnxruntime` setup (model download, cache, GPU / CPU choice).
 
 - [ ] Basic denoise: non-local means or bilateral on the GPU
 - [ ] AI denoise: ONNX model (for example NAFNet) with `onnxruntime`
 - [ ] AI masks: subject and sky segmentation (for example SAM) with `onnxruntime`
+- [ ] **Lens blur** (background blur after the shot, like Lightroom Lens Blur). Estimate: 1–2 weeks.
+  - [ ] Depth map: ONNX depth model (for example Depth Anything V2 Small), run once per photo and cached
+  - [ ] Focus: click the photo to set the focus point; focus range and blur amount sliders
+  - [ ] Bokeh on the GPU: variable-radius disc blur from the depth map, highlight boost for bright bokeh, bokeh shape option
+  - [ ] Edge quality: refine the depth map with a guided filter; a brush to fix depth mistakes (uses the phase 4 brush masks)
+  - [ ] Sidecar group `lensBlur` (focus point, range, amount, shape, depth brush strokes)
 
 ---
 
