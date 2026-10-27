@@ -804,3 +804,285 @@ input[type='range']:focus-visible::-webkit-slider-thumb {
 .curve-histogram .hist-b {
   fill: rgba(80, 130, 255, 0.5);
 }
+
+/* History panel */
+.history-list {
+  position: relative;
+  max-height: 260px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.history-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 6px;
+  background: none;
+  border: none;
+  border-radius: 4px;
+  font-size: 12px;
+  text-align: left;
+}
+.history-row:hover {
+  background: var(--tile);
+}
+.history-row.step {
+  /* Lines up with the snapshot names: thumb width + gap */
+  padding-left: 42px;
+}
+.history-row.current {
+  background: #3a3a3a;
+  color: #fff;
+}
+.history-row.undone {
+  color: var(--muted);
+}
+.history-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.history-thumb {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  object-fit: cover;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: #0b0b0b;
+}
+.history-snap {
+  position: relative;
+}
+.history-snap .history-row {
+  padding-right: 28px;
+}
+.history-delete {
+  position: absolute;
+  top: 50%;
+  right: 2px;
+  transform: translateY(-50%);
+  color: var(--muted);
+  visibility: hidden;
+}
+.history-snap:hover .history-delete,
+.history-delete:focus-visible {
+  visibility: visible;
+}
+.history-delete:hover {
+  color: var(--text);
+}
+.history-divider {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--line);
+}
+.history-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 6px;
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.history-foot button.icon {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.history-foot button.icon:hover {
+  color: var(--text);
+}
+
+/* Sections that can be dragged out of the panel (History) */
+.edit-section-head.draggable {
+  cursor: grab;
+  user-select: none;
+}
+.edit-section-head .dock-button {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.edit-section-head .dock-button:hover {
+  color: var(--text);
+}
+.edit-section.floating {
+  position: absolute;
+  z-index: 5;
+  padding: 0 12px 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.55);
+}
+.edit-panel.dock-target {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+/* Crop tool */
+.crop-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 8px;
+}
+.crop-tools select {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  color: var(--text);
+  background: var(--tile);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px 6px;
+}
+.crop-tools button.icon {
+  border: 1px solid var(--line);
+  min-width: 32px;
+}
+.crop-tools button.icon.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.edit-stage > .crop-layer {
+  position: absolute;
+  z-index: 2;
+  /* No grid placement: a placed grid child would be positioned inside the stage padding */
+  grid-area: auto;
+}
+.crop-shade {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.crop-hole {
+  position: absolute;
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.6);
+}
+.crop-box {
+  position: absolute;
+  outline: 1px solid rgba(255, 255, 255, 0.9);
+  cursor: move;
+  touch-action: none;
+}
+.crop-thirds {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(90deg, transparent calc(33.333% - 0.5px), rgba(255, 255, 255, 0.35) calc(33.333% - 0.5px) calc(33.333% + 0.5px), transparent calc(33.333% + 0.5px) calc(66.666% - 0.5px), rgba(255, 255, 255, 0.35) calc(66.666% - 0.5px) calc(66.666% + 0.5px), transparent calc(66.666% + 0.5px)),
+    linear-gradient(180deg, transparent calc(33.333% - 0.5px), rgba(255, 255, 255, 0.35) calc(33.333% - 0.5px) calc(33.333% + 0.5px), transparent calc(33.333% + 0.5px) calc(66.666% - 0.5px), rgba(255, 255, 255, 0.35) calc(66.666% - 0.5px) calc(66.666% + 0.5px), transparent calc(66.666% + 0.5px));
+}
+.crop-handle {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  background: #fff;
+  border: 1px solid #333;
+  border-radius: 2px;
+  touch-action: none;
+}
+.crop-handle.nw { left: 0; top: 0; cursor: nwse-resize; }
+.crop-handle.n { left: 50%; top: 0; cursor: ns-resize; }
+.crop-handle.ne { left: 100%; top: 0; cursor: nesw-resize; }
+.crop-handle.e { left: 100%; top: 50%; cursor: ew-resize; }
+.crop-handle.se { left: 100%; top: 100%; cursor: nwse-resize; }
+.crop-handle.s { left: 50%; top: 100%; cursor: ns-resize; }
+.crop-handle.sw { left: 0; top: 100%; cursor: nesw-resize; }
+.crop-handle.w { left: 0; top: 50%; cursor: ew-resize; }
+
+/* Export dialog */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.55);
+}
+.export-dialog {
+  width: min(440px, calc(100vw - 32px));
+  padding: 20px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+.export-dialog h2 {
+  margin: 0 0 14px;
+  font-size: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.export-dialog fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.export-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.export-row > span:first-child {
+  width: 56px;
+  color: var(--muted);
+}
+.export-row select,
+.export-row input[type='range'] {
+  flex: 1;
+  min-width: 0;
+}
+.export-row select {
+  font: inherit;
+  color: var(--text);
+  background: var(--tile);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px 6px;
+}
+.export-value {
+  width: 28px;
+  text-align: right;
+}
+.export-folder {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.export-path {
+  word-break: break-all;
+}
+.export-progress {
+  height: 6px;
+  margin-top: 14px;
+  border-radius: 3px;
+  background: var(--tile);
+  overflow: hidden;
+}
+.export-progress > div {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.15s;
+}
+.export-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 18px;
+}
+.export-actions .spacer {
+  flex: 1;
+}

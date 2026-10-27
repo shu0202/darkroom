@@ -17,6 +17,8 @@ export interface MediaEntry {
   size: number
   /** A `<photo>.edit.json` sidecar exists next to the file */
   edited?: boolean
+  /** When the edits last changed (ms); part of thumbnail and preview URLs, so they reload after an edit */
+  editedAt?: number
   mtimeMs: number
 }
 
@@ -56,6 +58,52 @@ export interface MoveResult {
   skipped: { path: string; reason: string }[]
 }
 
+/** A job for the hidden render worker window */
+export interface RenderJob {
+  id: number
+  /** 'preview' = JPEG at the source's size; 'export' = full-size RGB rows sent as chunks */
+  kind: 'preview' | 'export'
+  /** photo:// URL of the source image */
+  url: string
+  params: EditParams
+  /** Bits per channel of export chunks */
+  depth?: 8 | 16
+}
+
+/** Rows `y` … `y + rows − 1` (from the top) of an export, RGB, no padding */
+export interface RenderChunk {
+  y: number
+  rows: number
+  width: number
+  height: number
+  data: Uint8Array | Uint16Array
+}
+
+export interface RenderResult {
+  error?: string
+  /** Preview JPEG bytes */
+  data?: Uint8Array
+  /** Export size */
+  width?: number
+  height?: number
+}
+
+export interface ExportOptions {
+  format: 'jpeg' | 'tiff16'
+  /** JPEG quality, 50–100 */
+  quality: number
+  /** Long edge in pixels, or null for full size */
+  longEdge: number | null
+  /** Folder to write to, or null for an "Exports" folder next to the photo */
+  folder: string | null
+}
+
+export interface ExportProgress {
+  path: string
+  /** 0–1 */
+  progress: number
+}
+
 export interface DarkroomApi {
   openFolder(): Promise<FolderListing | null>
   listFolder(path: string): Promise<FolderListing>
@@ -71,6 +119,19 @@ export interface DarkroomApi {
   loadEdit(path: string): Promise<EditParams | null>
   /** Saves the photo's sidecar edits. Default parameters remove the sidecar. Returns true when a sidecar exists. */
   saveEdit(path: string, params: EditParams): Promise<boolean>
+  /** Renders the photo with its saved edits and writes the file. Returns the path of the new file. */
+  exportPhoto(path: string, options: ExportOptions): Promise<string>
+  /** Progress of running exports. Returns an unsubscribe function. */
+  onExportProgress(cb: (p: ExportProgress) => void): () => void
+  /** Folder picker for exports; null when cancelled */
+  chooseExportFolder(): Promise<string | null>
+  /** Shows a file that the app exported in Finder / Explorer */
+  revealExport(path: string): Promise<void>
+  /** Render worker window only */
+  onRenderJob(cb: (job: RenderJob) => void): () => void
+  renderReady(): void
+  renderChunk(id: number, chunk: RenderChunk): void
+  renderDone(id: number, result: RenderResult): void
   /** Edit → Undo / Redo in the app menu. Returns an unsubscribe function. */
   onHistory(cb: (cmd: HistoryCommand) => void): () => void
   /** File → Open Folder / Open Recent in the app menu. Returns an unsubscribe function. */

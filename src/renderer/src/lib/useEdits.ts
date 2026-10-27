@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { defaultParams, sameParams, type EditParams } from '../../../shared/edits'
+import { describeChange } from './describe'
 
 /** A slider that stops moving for this long becomes one undo step */
 const COMMIT_MS = 400
@@ -9,17 +10,31 @@ const MAX_HISTORY = 200
 
 export type SaveStatus = 'loading' | 'saved' | 'saving' | 'error'
 
+/** One undo step: the parameters after a change, and a short name for it */
+interface Step {
+  params: EditParams
+  label: string
+}
+
 export interface Edits {
   /** The live parameters: what the canvas shows */
   params: EditParams
   /** A live change (slider drag). It becomes an undo step after a short pause, or on commit(). */
   set(next: EditParams): void
-  /** Makes the live change an undo step now. With `next`, sets and commits in one step. */
-  commit(next?: EditParams): void
+  /** Makes the live change an undo step now. With `next`, sets and commits in one step. `label` names the step. */
+  commit(next?: EditParams, label?: string): void
   undo(): void
   redo(): void
+  /** Moves to step `index` of `history`, like undo / redo by several steps */
+  goTo(index: number): void
   canUndo: boolean
   canRedo: boolean
+  /** Names of the undo steps, oldest first; the first is the state the photo opened with */
+  history: string[]
+  /** The step the photo shows now; steps after it can be redone */
+  historyIndex: number
+  /** The parameters the photo opened with */
+  original: EditParams
   status: SaveStatus
   error: string | null
   /** Commits and writes anything pending. Call before the editor closes. */
@@ -34,9 +49,9 @@ export function useEdits(path: string, onSaved: (edited: boolean) => void): Edit
   const [, setVersion] = useState(0)
 
   const live = useRef(params)
-  const committed = useRef(params)
-  const past = useRef<EditParams[]>([])
-  const future = useRef<EditParams[]>([])
+  const steps = useRef<Step[]>([{ params, label: 'Open' }])
+  const index = useRef(0)
+  const original = useRef(params)
   const loaded = useRef(false)
   const commitTimer = useRef<number | null>(null)
   const saveTimer = useRef<number | null>(null)
@@ -49,6 +64,8 @@ export function useEdits(path: string, onSaved: (edited: boolean) => void): Edit
     live.current = p
     setParams(p)
   }
+  /** The parameters of the current undo step */
+  const committed = (): EditParams => steps.current[index.current].params
 
   useEffect(() => {
     let alive = true
@@ -59,9 +76,9 @@ export function useEdits(path: string, onSaved: (edited: boolean) => void): Edit
       .then((p) => {
         if (!alive) return
         const start = p ?? defaultParams()
-        committed.current = start
-        past.current = []
-        future.current = []
+        steps.current = [{ params: start, label: 'Open' }]
+        index.current = 0
+        original.current = start
         show(start)
         loaded.current = true
         setStatus('saved')
@@ -79,10 +96,10 @@ export function useEdits(path: string, onSaved: (edited: boolean) => void): Edit
 
   const save = useCallback((): Promise<void> => {
     saveTimer.current = null
-    const p = committed.current
+    const p = committed()
     saving.current = window.api.saveEdit(path, p).then(
       (edited) => {
-        if (saveTimer.current === null && sameParams(p, committed.current)) setStatus('saved')
+        if (saveTimer.current === null && sameParams(p, committed())) setStatus('saved')
         setError(null)
         onSavedRef.current(edited)
       },
@@ -101,53 +118,62 @@ export function useEdits(path: string, onSaved: (edited: boolean) => void): Edit
     saveTimer.current = window.setTimeout(() => void save(), SAVE_MS)
   }, [save])
 
-  const commitNow = useCallback((): void => {
-    if (commitTimer.current !== null) clearTimeout(commitTimer.current)
-    commitTimer.current = null
-    if (!loaded.current || sameParams(live.current, committed.current)) return
-    past.current = [...past.current, committed.current].slice(-MAX_HISTORY)
-    future.current = []
-    committed.current = live.current
-    bump()
-    scheduleSave()
-  }, [scheduleSave])
+  const commitNow = useCallback(
+    (label?: string): void => {
+      if (commitTimer.current !== null) clearTimeout(commitTimer.current)
+      commitTimer.current = null
+      const prev = committed()
+      if (!loaded.current || sameParams(live.current, prev)) return
+      // A new step drops the steps that were undone
+      const next = [
+        ...steps.current.slice(0, index.current + 1),
+        { params: live.current, label: label ?? describeChange(prev, live.current) }
+      ]
+      steps.current = next.slice(-MAX_HISTORY)
+      index.current = steps.current.length - 1
+      bump()
+      scheduleSave()
+    },
+    [scheduleSave]
+  )
 
   const set = useCallback(
     (next: EditParams): void => {
       if (!loaded.current) return
       show(next)
       if (commitTimer.current !== null) clearTimeout(commitTimer.current)
-      commitTimer.current = window.setTimeout(commitNow, COMMIT_MS)
+      commitTimer.current = window.setTimeout(() => commitNow(), COMMIT_MS)
     },
     [commitNow]
   )
 
   const commit = useCallback(
-    (next?: EditParams): void => {
+    (next?: EditParams, label?: string): void => {
       if (!loaded.current) return
       if (next) show(next)
-      commitNow()
+      commitNow(label)
     },
     [commitNow]
   )
 
-  const step = useCallback(
-    (from: { current: EditParams[] }, to: { current: EditParams[] }, takeLast: boolean): void => {
+  const goTo = useCallback(
+    (target: number): void => {
       commitNow()
-      if (!from.current.length) return
-      const target = takeLast ? from.current[from.current.length - 1] : from.current[0]
-      from.current = takeLast ? from.current.slice(0, -1) : from.current.slice(1)
-      to.current = takeLast ? [committed.current, ...to.current] : [...to.current, committed.current]
-      committed.current = target
-      show(target)
+      if (target < 0 || target >= steps.current.length || target === index.current) return
+      index.current = target
+      show(committed())
       bump()
       scheduleSave()
     },
     [commitNow, scheduleSave]
   )
 
-  const undo = useCallback(() => step(past, future, true), [step])
-  const redo = useCallback(() => step(future, past, false), [step])
+  // Index is read after commitNow, so undo first records a pending slider change, then steps back over it
+  const undo = useCallback(() => {
+    commitNow()
+    goTo(index.current - 1)
+  }, [commitNow, goTo])
+  const redo = useCallback(() => goTo(index.current + 1), [goTo])
 
   const flush = useCallback(async (): Promise<void> => {
     commitNow()
@@ -170,8 +196,12 @@ export function useEdits(path: string, onSaved: (edited: boolean) => void): Edit
     commit,
     undo,
     redo,
-    canUndo: past.current.length > 0 || !sameParams(params, committed.current),
-    canRedo: future.current.length > 0,
+    goTo,
+    canUndo: index.current > 0 || !sameParams(params, committed()),
+    canRedo: index.current < steps.current.length - 1,
+    history: steps.current.map((s) => s.label),
+    historyIndex: index.current,
+    original: original.current,
     status,
     error,
     flush

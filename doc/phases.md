@@ -57,9 +57,11 @@ Estimate: 1–2 weeks.
 - [x] R / G / B histogram behind the curve editor (input of the curves pass, counted on the GPU, updates 120 ms after the last change)
 - [x] Before / after compare (hold **\\** or the **Before** button)
 - [x] Edited badge in the grid; sidecars move together with their photos
-- [ ] Thumbnails and the viewer show the edited result (now they show the original)
-- [ ] Crop, rotate, straighten, flip
-- [ ] Export: full-resolution render on the GPU, encode JPEG or 16-bit TIFF with `sharp`
+- [x] Thumbnails and the viewer show the edited result: a hidden render-worker window runs the same GPU pipeline; results are cached by a hash of the edits (`src/main/edited.ts`, `src/main/renderWorker.ts`)
+- [x] Crop (free / original / 1:1 / 5:4 / 4:3 / 3:2 / 16:9, portrait swap), rotate 90°, straighten ±45° (auto-zoom, no empty corners), flip — **C** opens the crop tool
+- [x] Export (**⌘E** in the viewer or editor): full-resolution GPU render, JPEG or 16-bit TIFF with an sRGB profile, optional long-edge size, to `Exports/` next to the photo or a chosen folder; never overwrites
+- [ ] Copy EXIF (camera, lens, date) into exports
+- [ ] Viewer preview of edited photos at full resolution (now: editor-proxy size, 2560 px)
 - [ ] **Presets**
   - [ ] Save a preset from selected groups (white balance, tone, color, …)
   - [ ] Apply a preset (merge into the photo's edit JSON)
@@ -98,10 +100,20 @@ Estimate: about 1 week.
 
 ## Phase 4 — Local and film tools
 
-Estimate: 2–4 weeks.
+Estimate: 3–6 weeks.
 
 - [ ] Shadows / highlights with an edge-aware filter (guided or bilateral) to prevent halos
-- [ ] Negative → positive: film-base sample, orange mask removal, per-channel levels, tone curve
+- [ ] **Film negative conversion** (like Negative Lab Pro). Estimate: 1–2 weeks. Best on RAW camera scans (needs phase 3 linear data).
+  - [ ] Film type: color negative, B&W negative, slide (positive)
+  - [ ] Film base: click the clear film border (or auto-detect it) to sample the orange mask; divide it out per channel
+  - [ ] Inversion in linear light, per channel, then auto black / white points per channel (with clipping control)
+  - [ ] Ignore the frame border and sprocket holes when the app measures levels (crop or an analysis area)
+  - [ ] Tone profiles: neutral, lab-scanner styles (Frontier-like, Noritsu-like), linear for flat output
+  - [ ] Color controls after inversion: temperature / tint, and shadow / highlight color
+  - [ ] Roll sync: one film base and one set of levels for all frames of a roll (a folder), so colors match frame to frame
+  - [ ] Film stock label (`Portra 400`, `Vision3 500T`, …) picks a starting profile
+  - [ ] Runs as the first pass of the pipeline, before white balance and tone, so all other tools work on the positive image
+  - [ ] Sidecar group `negative` (type, base color, levels, profile); roll settings in a per-folder file
 - [ ] Masks: brush, linear gradient, radial gradient
 - [ ] Each mask has its own set of adjustments
 - [ ] Lightroom `.xmp` / `.lrtemplate` preset import (approximate mapping)

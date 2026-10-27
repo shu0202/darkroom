@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import type { DarkroomApi, FolderListing, HistoryCommand, ZoomCommand } from '../shared/types'
+import type { DarkroomApi, ExportProgress, FolderListing, HistoryCommand, RenderJob, ZoomCommand } from '../shared/types'
 
 const api: DarkroomApi = {
   openFolder: () => ipcRenderer.invoke('library:open'),
@@ -11,6 +11,22 @@ const api: DarkroomApi = {
   moveFiles: (files, dest) => ipcRenderer.invoke('files:move', files, dest),
   loadEdit: (path) => ipcRenderer.invoke('edits:load', path),
   saveEdit: (path, params) => ipcRenderer.invoke('edits:save', path, params),
+  exportPhoto: (path, options) => ipcRenderer.invoke('export:run', path, options),
+  onExportProgress: (cb) => {
+    const listener = (_e: IpcRendererEvent, p: ExportProgress): void => cb(p)
+    ipcRenderer.on('export:progress', listener)
+    return () => ipcRenderer.removeListener('export:progress', listener)
+  },
+  chooseExportFolder: () => ipcRenderer.invoke('export:chooseFolder'),
+  revealExport: (path) => ipcRenderer.invoke('export:reveal', path),
+  onRenderJob: (cb) => {
+    const listener = (_e: IpcRendererEvent, job: RenderJob): void => cb(job)
+    ipcRenderer.on('render:job', listener)
+    return () => ipcRenderer.removeListener('render:job', listener)
+  },
+  renderReady: () => ipcRenderer.send('render:ready'),
+  renderChunk: (id, chunk) => ipcRenderer.send('render:chunk', id, chunk),
+  renderDone: (id, result) => ipcRenderer.send('render:done', id, result),
   onHistory: (cb) => {
     const listener = (_e: IpcRendererEvent, cmd: HistoryCommand): void => cb(cmd)
     ipcRenderer.on('edit:history', listener)

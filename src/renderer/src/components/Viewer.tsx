@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { MediaEntry, PhotoMeta } from '../../../shared/types'
 import { formatBytes, formatShutter, previewUrl, thumbUrl } from '../lib/format'
 import { usePanZoom } from '../lib/zoom'
+import ExportDialog from './ExportDialog'
 
 interface Props {
   files: MediaEntry[]
@@ -16,6 +17,7 @@ export default function Viewer({ files, index, onIndex, onClose, onEdit }: Props
   const [loaded, setLoaded] = useState(false)
   const [failed, setFailed] = useState(false)
   const [meta, setMeta] = useState<PhotoMeta | null>(null)
+  const [exporting, setExporting] = useState(false)
   const stageRef = useRef<HTMLDivElement>(null)
   const imgRef = useRef<HTMLImageElement>(null)
   const zoom = usePanZoom(stageRef, imgRef, file.path)
@@ -38,14 +40,19 @@ export default function Viewer({ files, index, onIndex, onClose, onEdit }: Props
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose()
+      // The export dialog handles its own keys
+      if (exporting) return
+      if ((e.key === 'e' || e.key === 'E') && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault()
+        setExporting(true)
+      } else if (e.key === 'Escape') onClose()
       else if ((e.key === 'e' || e.key === 'E') && !e.metaKey && !e.ctrlKey) onEdit()
       else if (e.key === 'ArrowRight' && index < files.length - 1) onIndex(index + 1)
       else if (e.key === 'ArrowLeft' && index > 0) onIndex(index - 1)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [index, files.length, onIndex, onClose, onEdit])
+  }, [index, files.length, onIndex, onClose, onEdit, exporting])
 
   // Warm the cache for the next photo so arrow keys feel instant
   const next = files[index + 1]
@@ -127,6 +134,9 @@ export default function Viewer({ files, index, onIndex, onClose, onEdit }: Props
           <button className="primary" onClick={onEdit} title="Edit this photo (E)">
             Edit
           </button>
+          <button onClick={() => setExporting(true)} title={`Export (${navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl+'}E)`}>
+            Export…
+          </button>
           <button className="icon" onClick={onClose} aria-label="Close">
             ✕
           </button>
@@ -153,6 +163,7 @@ export default function Viewer({ files, index, onIndex, onClose, onEdit }: Props
           </button>
         </div>
       </aside>
+      {exporting && <ExportDialog file={file} onClose={() => setExporting(false)} />}
     </div>
   )
 }

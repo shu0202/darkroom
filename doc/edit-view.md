@@ -8,6 +8,8 @@ Context for styling the Darkroom edit view. The view works; this brief is about 
 |---|---|
 | `src/renderer/src/components/Editor.tsx` | Edit view markup: top bar, canvas stage, adjustments panel, `Section`, `Slider`, `SaveBadge` |
 | `src/renderer/src/styles.css` | All styles. Edit view rules are at the end, under `/* Edit view */` |
+| `src/renderer/src/components/CropOverlay.tsx` | Crop box over the canvas while the crop tool is open |
+| `src/renderer/src/components/ExportDialog.tsx` | Export dialog (editor and viewer) |
 | `src/renderer/src/components/CurveEditor.tsx` | Curves section: channel tabs + SVG curve graph |
 | `src/renderer/src/components/Viewer.tsx` | The **Edit** button (`button.primary` in the info panel) that opens the editor |
 | `src/renderer/src/components/Grid.tsx` | The edited badge (`.badge.edited`) on grid tiles |
@@ -57,6 +59,7 @@ Theme tokens are on `:root` in `styles.css`: `--bg`, `--panel`, `--tile`, `--lin
 - Keyboard: Esc, `\`, ⌘Z / ⇧⌘Z must keep working; do not add focus traps that catch them.
 - Sliders commit an undo step on `pointerup` / `keyup`. A custom slider must keep these events.
 - The curve graph uses pointer capture and `touch-action: none`; keep both, and keep it square (`aspect-ratio: 1`).
+- Crop tool: `.edit-stage > .crop-layer` must keep `grid-area: auto` (a placed grid child is positioned inside the stage padding and misses the canvas). The shade is clipped in `.crop-shade`; `.crop-box` and its handles are not clipped, so the handles stay grabbable at the photo edges.
 - Window minimum size is 900 × 600. The layout must work there.
 
 ## Ideas to consider

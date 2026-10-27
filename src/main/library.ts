@@ -30,16 +30,18 @@ export async function listFolder(dir: unknown): Promise<FolderListing> {
     const ext = extOf(d.name)
     const kind = kindOf(ext)
     if (!kind) continue
+    const edited = names.has(d.name + SIDECAR_SUFFIX)
     pending.push(
-      fs.stat(full).then(
-        (s) => ({
+      Promise.all([fs.stat(full), edited ? fs.stat(full + SIDECAR_SUFFIX).catch(() => null) : null]).then(
+        ([s, e]) => ({
           name: d.name,
           path: full,
           ext,
           kind,
           size: s.size,
           mtimeMs: s.mtimeMs,
-          edited: names.has(d.name + SIDECAR_SUFFIX)
+          edited,
+          editedAt: e ? Math.round(e.mtimeMs) : undefined
         }),
         () => null
       )

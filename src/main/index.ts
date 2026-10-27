@@ -3,18 +3,21 @@ import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'electron'
 import { allowRoot, assertAllowed } from './access'
 import { extOf, kindOf } from './formats'
-import { getMeta, getPreview, getProxy, getThumb } from './images'
+import { getEditedPreview, getEditedThumb } from './edited'
+import { allowExportFolder, exportPhoto, wasExported } from './export'
+import { getFullSource, getMeta, getPreview, getProxy, getThumb } from './images'
 import { allLabels, setLabels } from './labels'
 import { listFolder } from './library'
 import { buildMenu } from './menu'
 import { moveFiles } from './move'
 import { loadSettings, saveSettings } from './settings'
+import { registerRenderWorker } from './renderWorker'
 import { loadEdit, saveEdit } from './sidecar'
 import type { FolderListing } from '../shared/types'
 
 const MAX_RECENT = 10
 
-// photo://thumb/?p=<path>, photo://preview/?p=<path> and photo://proxy/?p=<path>
+// photo://thumb|preview|proxy|full/?p=<path>
 protocol.registerSchemesAsPrivileged([
   {
     scheme: 'photo',
@@ -119,6 +122,8 @@ function createWindow(): void {
   win.once('ready-to-show', () => win?.show())
   win.on('closed', () => {
     win = null
+    // The hidden render worker is a window too, so 'window-all-closed' never fires on its own
+    if (process.platform !== 'darwin') app.quit()
   })
 
   // Open external links in the default browser, never inside the app
@@ -142,14 +147,25 @@ function registerPhotoProtocol(): void {
       const kind = kindOf(extOf(file))
       if (!kind) return new Response('Unsupported file', { status: 415 })
 
+      // Edited photos show their edits; if that render fails, the original is better than nothing
+      const edited = (get: () => Promise<string | null>): Promise<string | null> =>
+        get().catch((err: unknown) => {
+          console.error(`Edited image for ${file} failed:`, err)
+          return null
+        })
+
       let target: string | null
-      if (url.hostname === 'thumb') target = await getThumb(file, kind)
-      else if (url.hostname === 'preview') target = (await getPreview(file, kind)) ?? file
+      const original = url.searchParams.get('orig') === '1'
+      if (url.hostname === 'thumb')
+        target = (original ? null : await edited(() => getEditedThumb(file, kind))) ?? (await getThumb(file, kind))
+      else if (url.hostname === 'preview')
+        target = (await edited(() => getEditedPreview(file, kind))) ?? (await getPreview(file, kind)) ?? file
       else if (url.hostname === 'proxy') target = await getProxy(file, kind)
+      else if (url.hostname === 'full') target = await getFullSource(file, kind)
       else return new Response('Not found', { status: 404 })
 
       const res = await net.fetch(pathToFileURL(target).toString())
-      if (url.hostname !== 'proxy') return res
+      if (url.hostname !== 'proxy' && url.hostname !== 'full') return res
       // WebGL may only upload pixels from another origin when that origin allows it
       const headers = new Headers(res.headers)
       headers.set('Access-Control-Allow-Origin', '*')
@@ -198,16 +214,31 @@ function registerIpc(): void {
   ipcMain.handle('files:move', (_e, files: unknown, dest: unknown) => moveFiles(files, dest))
   ipcMain.handle('edits:load', (_e, file: unknown) => loadEdit(file))
   ipcMain.handle('edits:save', (_e, file: unknown, params: unknown) => saveEdit(file, params))
+  ipcMain.handle('export:run', (e, file: unknown, options: unknown) =>
+    exportPhoto(file, options, (progress) => {
+      if (!e.sender.isDestroyed()) e.sender.send('export:progress', { path: file, progress })
+    })
+  )
+  ipcMain.handle('export:chooseFolder', async () => {
+    const opts: Electron.OpenDialogOptions = { title: 'Export to', properties: ['openDirectory', 'createDirectory'] }
+    const res = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+    return res.canceled || !res.filePaths[0] ? null : allowExportFolder(res.filePaths[0])
+  })
+  ipcMain.handle('export:reveal', (_e, file: unknown) => {
+    if (wasExported(file)) shell.showItemInFolder(file)
+  })
 }
 
 app.whenReady().then(() => {
   registerPhotoProtocol()
   registerIpc()
+  registerRenderWorker()
   void refreshMenu()
   createWindow()
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    // Not getAllWindows(): the hidden render worker would count
+    if (!win) createWindow()
   })
 })
 

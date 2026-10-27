@@ -21,7 +21,36 @@ export type Curves = Record<CurveChannel, CurvePoint[]>
 
 export const MAX_CURVE_POINTS = 16
 
+/** Crop rectangle, 0–1 of the rotated, flipped and straightened frame (origin top left) */
+export interface CropRect {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+export interface Geometry {
+  /** Quarter turns clockwise, 0–3 */
+  rotate: number
+  /** Mirror left–right, after the quarter turns (so it flips what you see) */
+  flipH: boolean
+  /** Mirror top–bottom, after the quarter turns */
+  flipV: boolean
+  /** Degrees, −45 … +45, positive = clockwise. The photo zooms in so no empty corners show. */
+  straighten: number
+  crop: CropRect
+  /** Locked crop ratio (width / height in pixels), or null for a free crop */
+  aspect: number | null
+}
+
+/**
+ * Bump when the render math changes, so cached edited thumbnails and previews are made again.
+ * Main and renderer both use it.
+ */
+export const RENDER_VERSION = 1
+
 export interface EditParams {
+  geometry: Geometry
   whiteBalance: {
     /** −100 (cooler) … +100 (warmer), relative to the photo as shot */
     temperature: number
@@ -66,7 +95,19 @@ export const identityCurve = (): CurvePoint[] => [
   [1, 1]
 ]
 
+export const fullCrop = (): CropRect => ({ x: 0, y: 0, w: 1, h: 1 })
+
+export const defaultGeometry = (): Geometry => ({
+  rotate: 0,
+  flipH: false,
+  flipV: false,
+  straighten: 0,
+  crop: fullCrop(),
+  aspect: null
+})
+
 export const defaultParams = (): EditParams => ({
+  geometry: defaultGeometry(),
   whiteBalance: { temperature: 0, tint: 0 },
   tone: { exposure: 0, contrast: 0, brightness: 0 },
   curves: { rgb: identityCurve(), red: identityCurve(), green: identityCurve(), blue: identityCurve() },
@@ -102,6 +143,25 @@ export function normalizeCurve(raw: unknown): CurvePoint[] {
   return [...pts.slice(0, MAX_CURVE_POINTS - 1), pts[pts.length - 1]]
 }
 
+/** Smallest crop side, as a fraction of the frame */
+export const MIN_CROP = 0.02
+
+function readGeometry(raw: unknown): Geometry {
+  const g = obj(raw)
+  const c = obj(g.crop)
+  const w = round4(clamp(c.w, MIN_CROP, 1, 1))
+  const h = round4(clamp(c.h, MIN_CROP, 1, 1))
+  const aspect = typeof g.aspect === 'number' && Number.isFinite(g.aspect) && g.aspect > 0 ? clamp(g.aspect, 0.1, 10, 1) : null
+  return {
+    rotate: (((Math.round(clamp(g.rotate, -100, 100, 0)) % 4) + 4) % 4),
+    flipH: g.flipH === true,
+    flipV: g.flipV === true,
+    straighten: round4(clamp(g.straighten, -45, 45, 0)),
+    crop: { x: round4(clamp(c.x, 0, 1 - w, 0)), y: round4(clamp(c.y, 0, 1 - h, 0)), w, h },
+    aspect
+  }
+}
+
 /** Fills missing values with defaults and clamps every number to its range. */
 export function normalizeParams(raw: unknown): EditParams {
   const p = obj(raw)
@@ -111,6 +171,7 @@ export function normalizeParams(raw: unknown): EditParams {
   const curves = obj(p.curves)
   const cb = obj(p.colorBalance)
   return {
+    geometry: readGeometry(p.geometry),
     whiteBalance: { temperature: clamp(wb.temperature, -100, 100, 0), tint: clamp(wb.tint, -100, 100, 0) },
     tone: {
       exposure: clamp(tone.exposure, -5, 5, 0),

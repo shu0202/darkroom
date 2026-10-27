@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { defaultParams, sameParams, type ColorWheel, type EditParams } from '../../../shared/edits'
 import type { MediaEntry } from '../../../shared/types'
-import { proxyUrl } from '../lib/format'
+import { originalThumbUrl, proxyUrl } from '../lib/format'
+import CropOverlay from './CropOverlay'
 import CurveEditor from './CurveEditor'
+import ExportDialog from './ExportDialog'
+import HistoryPanel, { type Snapshot } from './HistoryPanel'
+import { fitAspect, flipGeometry, frameSize, rotateGeometry } from '../lib/gl/geometry'
 import { EditPipeline, type Histogram } from '../lib/gl/pipeline'
 import { setHistoryHandler } from '../lib/history'
 import { useEdits, type SaveStatus } from '../lib/useEdits'
@@ -23,6 +28,20 @@ const HISTOGRAM_DELAY_MS = 120
 
 const signed = (v: number): string => (v > 0 ? `+${v}` : `${v}`)
 
+/** Crop ratios as width / height, landscape; the swap button makes them portrait. 0 = the photo's own ratio. */
+const ASPECTS: { label: string; value: number | null }[] = [
+  { label: 'Free', value: null },
+  { label: 'Original', value: 0 },
+  { label: '1 : 1', value: 1 },
+  { label: '5 : 4', value: 5 / 4 },
+  { label: '4 : 3', value: 4 / 3 },
+  { label: '3 : 2', value: 3 / 2 },
+  { label: '16 : 9', value: 16 / 9 }
+]
+
+const isTyping = (el: Element | null): boolean =>
+  el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement || (el instanceof HTMLInputElement && el.type !== 'range' && el.type !== 'checkbox')
+
 export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Element {
   const holderRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -30,7 +49,16 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
   const [ready, setReady] = useState(false)
   const [glError, setGlError] = useState<string | null>(null)
   const [compare, setCompare] = useState(false)
+  const [cropping, setCropping] = useState(false)
+  const [exporting, setExporting] = useState(false)
+  const [srcSize, setSrcSize] = useState<[number, number]>([1, 1])
   const [histogram, setHistogram] = useState<Histogram | null>(null)
+  // Snapshots live for this editing session only; they are not saved to the sidecar
+  const [snapshots, setSnapshots] = useState<Snapshot[]>([])
+  const snapshotCount = useRef(0)
+  // Elements a section can float over and dock back into; state, so sections re-render once they exist
+  const [root, setRoot] = useState<HTMLDivElement | null>(null)
+  const [panel, setPanel] = useState<HTMLElement | null>(null)
   const edits = useEdits(file.path, (edited) => onSaved(file.path, edited))
   const { params, set, commit, undo, redo, flush } = edits
   const src = proxyUrl(file)
@@ -61,6 +89,7 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
       .then(() => {
         if (!alive || !pipeline) return
         pipeline.setSource(img)
+        setSrcSize([img.naturalWidth, img.naturalHeight])
         setReady(true)
       })
       .catch(() => alive && setGlError('This photo cannot be loaded into the editor.'))
@@ -90,18 +119,26 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
   useEffect(() => {
     if (!ready) return
     if (frame.current !== null) cancelAnimationFrame(frame.current)
+    // "Before" keeps the crop, so the two views line up
+    const shown = compare ? { ...defaultParams(), geometry: params.geometry } : params
     frame.current = requestAnimationFrame(() => {
       frame.current = null
-      pipelineRef.current?.render(compare ? defaultParams() : params)
+      pipelineRef.current?.render(shown, { fullFrame: cropping })
     })
     // The histogram needs a GPU read-back, so it follows the edits a moment later, not every frame
     if (compare) return
     const t = window.setTimeout(() => {
-      const h = pipelineRef.current?.render(params, 'tone')
+      const h = pipelineRef.current?.render(params, { histogramAfter: 'tone', fullFrame: cropping })
       if (h) setHistogram(h)
     }, HISTOGRAM_DELAY_MS)
     return () => clearTimeout(t)
-  }, [params, compare, ready])
+  }, [params, compare, ready, cropping])
+
+  const toggleCrop = useCallback(() => {
+    // The crop tool needs the whole frame on screen
+    zoom.command('fit')
+    setCropping((c) => !c)
+  }, [zoom.command])
 
   const close = useCallback(() => {
     void flush().finally(onClose)
@@ -112,9 +149,22 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
   useEffect(() => {
     // Capture phase, so the viewer and grid below never see these keys
     const onDown = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
+      // The export dialog handles its own keys
+      if (exporting) return
+      if ((e.key === 'e' || e.key === 'E') && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault()
+        e.stopPropagation()
+        setCropping(false)
+        setExporting(true)
+      } else if (cropping && (e.key === 'Escape' || e.key === 'Enter')) {
+        e.stopPropagation()
+        setCropping(false)
+      } else if (e.key === 'Escape') {
         e.stopPropagation()
         close()
+      } else if ((e.key === 'c' || e.key === 'C') && !e.metaKey && !e.ctrlKey && !e.altKey && !isTyping(document.activeElement)) {
+        e.stopPropagation()
+        toggleCrop()
       } else if (e.key === '\\' && !e.repeat) {
         e.stopPropagation()
         setCompare(true)
@@ -129,7 +179,7 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
       window.removeEventListener('keydown', onDown, true)
       window.removeEventListener('keyup', onUp, true)
     }
-  }, [close])
+  }, [close, cropping, toggleCrop, exporting])
 
   const change = <G extends 'whiteBalance' | 'tone' | 'color'>(group: G, key: keyof EditParams[G], value: number): void =>
     set({ ...params, [group]: { ...params[group], [key]: value } })
@@ -156,10 +206,30 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
     />
   )
 
+  const takeSnapshot = (): void => {
+    commit()
+    snapshotCount.current += 1
+    const n = snapshotCount.current
+    setSnapshots((all) => [...all, { id: n, name: `Snapshot ${n}`, params: edits.params, thumb: captureThumb(canvasRef.current) }])
+  }
+
+  const [fw, fh] = frameSize(srcSize[0], srcSize[1], params.geometry.rotate)
+  const geo = params.geometry
+  const setAspect = (value: number | null): void => {
+    const aspect = value === 0 ? fw / fh : value
+    commit({ ...params, geometry: { ...geo, aspect, crop: aspect ? fitAspect(geo.crop, aspect, fw, fh) : geo.crop } }, 'Aspect Ratio')
+  }
+  const aspectLabel = (() => {
+    if (geo.aspect === null) return 'Free'
+    if (Math.abs(geo.aspect - fw / fh) < 0.001) return 'Original'
+    const a = geo.aspect >= 1 ? geo.aspect : 1 / geo.aspect
+    return ASPECTS.find((x) => x.value && Math.abs(x.value - a) < 0.001)?.label ?? 'Free'
+  })()
+
   const isDefaultGroup = (g: keyof EditParams): boolean => JSON.stringify(params[g]) === JSON.stringify(defaultParams()[g])
 
   return (
-    <div className="editor" role="dialog" aria-label={`Edit ${file.name}`}>
+    <div className="editor" ref={setRoot} role="dialog" aria-label={`Edit ${file.name}`}>
       <header className="editor-bar">
         <button onClick={close} title="Back to the viewer (Esc)">
           ← Back
@@ -182,9 +252,12 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
         >
           Before
         </button>
+        <button onClick={() => (setCropping(false), setExporting(true))} title={`Export (${mod}E)`}>
+          Export…
+        </button>
         <button
           disabled={sameParams(params, defaultParams())}
-          onClick={() => commit(defaultParams())}
+          onClick={() => commit(defaultParams(), 'Reset All')}
           title="Reset all edits (you can undo this)"
         >
           Reset all
@@ -192,7 +265,18 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
       </header>
 
       <div className="editor-body">
-        <div className="edit-stage" ref={holderRef} {...(ready ? zoom.handlers : {})}>
+        <div className={cropping ? 'edit-stage cropping' : 'edit-stage'} ref={holderRef} {...(ready && !cropping ? zoom.handlers : {})}>
+          {ready && cropping && (
+            <CropOverlay
+              canvas={canvasRef.current}
+              holder={holderRef.current}
+              crop={geo.crop}
+              aspect={geo.aspect}
+              frame={[fw, fh]}
+              onChange={(crop) => set({ ...params, geometry: { ...geo, crop } })}
+              onCommit={() => commit(undefined, 'Crop')}
+            />
+          )}
           {!ready && !glError && <p className="muted edit-msg">Loading…</p>}
           {glError && <p className="error edit-msg">{glError}</p>}
           {compare && ready && <span className="compare-tag">Before</span>}
@@ -214,7 +298,61 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
           )}
         </div>
 
-        <aside className="edit-panel">
+        <aside className="edit-panel" ref={setPanel}>
+          <Section title="Crop & Rotate" onReset={isDefaultGroup('geometry') ? undefined : () => resetGroup('geometry')}>
+            <div className="crop-tools">
+              <button className={cropping ? 'primary' : undefined} onClick={toggleCrop} title="Crop (C) · Enter or Esc to finish">
+                {cropping ? 'Done' : 'Crop'}
+              </button>
+              <select
+                value={aspectLabel}
+                onChange={(e) => setAspect(ASPECTS.find((a) => a.label === e.target.value)?.value ?? null)}
+                aria-label="Crop aspect ratio"
+              >
+                {ASPECTS.map((a) => (
+                  <option key={a.label}>{a.label}</option>
+                ))}
+              </select>
+              <button
+                className="icon"
+                disabled={geo.aspect === null || Math.abs(geo.aspect - 1) < 0.001}
+                onClick={() => {
+                  const aspect = 1 / geo.aspect!
+                  commit({ ...params, geometry: { ...geo, aspect, crop: fitAspect(geo.crop, aspect, fw, fh) } }, 'Aspect Ratio')
+                }}
+                title="Swap portrait / landscape"
+                aria-label="Swap portrait / landscape"
+              >
+                ⇄
+              </button>
+            </div>
+            <div className="crop-tools">
+              <button className="icon" onClick={() => commit({ ...params, geometry: rotateGeometry(geo, -1) }, 'Rotate Left')} title="Rotate left" aria-label="Rotate left">
+                ↺
+              </button>
+              <button className="icon" onClick={() => commit({ ...params, geometry: rotateGeometry(geo, 1) }, 'Rotate Right')} title="Rotate right" aria-label="Rotate right">
+                ↻
+              </button>
+              <button className={geo.flipH ? 'icon active' : 'icon'} onClick={() => commit({ ...params, geometry: flipGeometry(geo, 'h') }, 'Flip Horizontal')} title="Flip left–right" aria-label="Flip left–right">
+                ⇋
+              </button>
+              <button className={geo.flipV ? 'icon active' : 'icon'} onClick={() => commit({ ...params, geometry: flipGeometry(geo, 'v') }, 'Flip Vertical')} title="Flip top–bottom" aria-label="Flip top–bottom">
+                ⇵
+              </button>
+            </div>
+            <Slider
+              label="Straighten"
+              value={geo.straighten}
+              min={-45}
+              max={45}
+              step={0.1}
+              format={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}°`}
+              onChange={(v) => set({ ...params, geometry: { ...geo, straighten: v } })}
+              onCommit={() => commit()}
+              onReset={() => commit({ ...params, geometry: { ...geo, straighten: 0 } })}
+            />
+          </Section>
+
           <Section title="White Balance" onReset={isDefaultGroup('whiteBalance') ? undefined : () => resetGroup('whiteBalance')}>
             {slider('whiteBalance', 'temperature', 'Temperature', { min: -100, max: 100, format: signed, track: 'temp' })}
             {slider('whiteBalance', 'tint', 'Tint', { min: -100, max: 100, format: signed, track: 'tint' })}
@@ -278,23 +416,64 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
               )
             })}
           </Section>
+
+          <Section title="History" detach={{ host: root, dock: panel }}>
+            <HistoryPanel
+              original={{ name: file.name, thumb: originalThumbUrl(file), params: edits.original }}
+              snapshots={snapshots}
+              history={edits.history}
+              index={edits.historyIndex}
+              onGoTo={edits.goTo}
+              onApply={(p, label) => commit(p, label)}
+              onSnapshot={takeSnapshot}
+              onDeleteSnapshot={(id) => setSnapshots((all) => all.filter((x) => x.id !== id))}
+            />
+          </Section>
         </aside>
       </div>
+      {exporting && <ExportDialog file={file} onClose={() => setExporting(false)} beforeExport={flush} />}
     </div>
   )
 }
 
+interface FloatPos {
+  x: number
+  y: number
+}
+
+/** Where a section can float: `host` holds it while floating, dropping it on `dock` docks it again. */
+interface Detach {
+  host: HTMLElement | null
+  dock: HTMLElement | null
+}
+
+/** Pointer travel before a press on the head becomes a drag, so a plain click still opens and closes it */
+const DRAG_SLOP = 4
+const FLOAT_WIDTH = 260
+
 function Section({
   title,
   onReset,
+  detach,
   children
 }: {
   title: string
   onReset?: () => void
+  /** Lets the section be dragged out of the panel and moved around the editor */
+  detach?: Detach
   children: React.ReactNode
-}): React.JSX.Element {
+}): React.JSX.Element | null {
   const [open, setOpen] = useState(() => !closedSections().has(title))
+  const [pos, setPos] = useState<FloatPos | null>(() => (detach ? floatingSections()[title] ?? null : null))
+  const [overDock, setOverDock] = useState(false)
+  const dragged = useRef(false)
+
   const toggle = (): void => {
+    // The click that ends a drag must not also open or close the section
+    if (dragged.current) {
+      dragged.current = false
+      return
+    }
     const closed = closedSections()
     if (open) closed.add(title)
     else closed.delete(title)
@@ -305,9 +484,71 @@ function Section({
     }
     setOpen(!open)
   }
-  return (
-    <section className={open ? 'edit-section' : 'edit-section closed'}>
-      <div className="edit-section-head">
+
+  const place = (next: FloatPos | null): void => {
+    setPos(next)
+    const all = floatingSections()
+    if (next) all[title] = next
+    else delete all[title]
+    try {
+      localStorage.setItem(FLOATING_KEY, JSON.stringify(all))
+    } catch {
+      // As above
+    }
+  }
+
+  // Show the panel as the drop target while a floating section is over it
+  const dock = detach?.dock
+  useEffect(() => {
+    dock?.classList.toggle('dock-target', overDock)
+  }, [dock, overDock])
+
+  // Window listeners, not pointer capture: the section moves between the panel and the host while it is dragged
+  const startDrag = (e: React.PointerEvent<HTMLElement>): void => {
+    if (!detach?.host || e.button !== 0 || (e.target as HTMLElement).closest('.no-drag')) return
+    const host = detach.host
+    const box = e.currentTarget.closest('section')!.getBoundingClientRect()
+    const grab = { x: e.clientX - box.left, y: e.clientY - box.top }
+    const start = { x: e.clientX, y: e.clientY }
+    let moved = false
+    let last: FloatPos | null = null
+    let over = false
+    const onMove = (ev: PointerEvent): void => {
+      if (!moved && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < DRAG_SLOP) return
+      moved = true
+      const r = host.getBoundingClientRect()
+      last = {
+        x: Math.round(Math.min(r.width - FLOAT_WIDTH, Math.max(0, ev.clientX - r.left - grab.x))),
+        y: Math.round(Math.min(r.height - 40, Math.max(0, ev.clientY - r.top - grab.y)))
+      }
+      const d = detach.dock?.getBoundingClientRect()
+      over = !!d && ev.clientX >= d.left && ev.clientX <= d.right && ev.clientY >= d.top && ev.clientY <= d.bottom
+      setPos(last)
+      setOverDock(over)
+    }
+    const onUp = (): void => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+      if (!moved) return
+      dragged.current = true
+      // The click event may not follow (pointer up elsewhere), so do not keep swallowing clicks
+      window.setTimeout(() => (dragged.current = false), 0)
+      setOverDock(false)
+      place(over ? null : last)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+  }
+
+  const floating = detach?.host && pos
+  const section = (
+    <section
+      className={['edit-section', !open && 'closed', floating && 'floating'].filter(Boolean).join(' ')}
+      style={floating ? { left: `min(${pos.x}px, calc(100% - ${FLOAT_WIDTH}px))`, top: `min(${pos.y}px, calc(100% - 40px))`, width: FLOAT_WIDTH } : undefined}
+    >
+      <div className={detach ? 'edit-section-head draggable' : 'edit-section-head'} onPointerDown={startDrag}>
         <h3>
           <button className="section-toggle" onClick={toggle} aria-expanded={open}>
             <svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
@@ -318,7 +559,7 @@ function Section({
         </h3>
         {/* Always rendered so the head keeps its height; hidden when the group is default */}
         <button
-          className={onReset ? 'link small' : 'link small concealed'}
+          className={onReset ? 'link small no-drag' : 'link small no-drag concealed'}
           onClick={onReset}
           disabled={!onReset}
           tabIndex={onReset ? undefined : -1}
@@ -326,13 +567,32 @@ function Section({
         >
           Reset
         </button>
+        {detach && (
+          <button
+            className="icon no-drag dock-button"
+            onClick={() => place(floating ? null : { x: 24, y: 64 })}
+            aria-label={floating ? `Dock ${title} in the panel` : `Float ${title}`}
+            title={floating ? 'Put back in the panel (or drag it onto the panel)' : 'Float this panel (or drag it out)'}
+          >
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden>
+              {floating ? (
+                <path d="M2.5 3.5h11v9h-11zM9.5 3.5v9" />
+              ) : (
+                <path d="M6.5 3.5h-4v9h9v-4M9 2.5h4.5V7M13.5 2.5 8 8" />
+              )}
+            </svg>
+          </button>
+        )}
       </div>
       {open && <div className="edit-section-body">{children}</div>}
     </section>
   )
+  if (!floating) return section
+  return createPortal(section, detach.host!)
 }
 
 const SECTIONS_KEY = 'darkroom.editor.closedSections'
+const FLOATING_KEY = 'darkroom.editor.floatingSections'
 
 /** Titles of the sections the user collapsed; kept per viewer in localStorage. */
 function closedSections(): Set<string> {
@@ -341,6 +601,22 @@ function closedSections(): Set<string> {
     return new Set(Array.isArray(raw) ? raw.filter((t): t is string => typeof t === 'string') : [])
   } catch {
     return new Set()
+  }
+}
+
+/** Positions of the sections the user dragged out of the panel, by title. */
+function floatingSections(): Record<string, FloatPos> {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(FLOATING_KEY) ?? '{}')
+    const out: Record<string, FloatPos> = {}
+    if (raw && typeof raw === 'object')
+      for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+        const p = v as Partial<FloatPos> | null
+        if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) out[k] = { x: p.x!, y: p.y! }
+      }
+    return out
+  } catch {
+    return {}
   }
 }
 
@@ -386,6 +662,17 @@ function Slider({ label, value, min, max, step = 1, format, track, onChange, onC
       />
     </label>
   )
+}
+
+/** A small JPEG of what the canvas shows now, for a snapshot row. */
+function captureThumb(canvas: HTMLCanvasElement | null): string | undefined {
+  if (!canvas || !canvas.width) return undefined
+  const k = 64 / Math.max(canvas.width, canvas.height)
+  const out = document.createElement('canvas')
+  out.width = Math.max(1, Math.round(canvas.width * k))
+  out.height = Math.max(1, Math.round(canvas.height * k))
+  out.getContext('2d')?.drawImage(canvas, 0, 0, out.width, out.height)
+  return out.toDataURL('image/jpeg', 0.8)
 }
 
 function SaveBadge({ status, error }: { status: SaveStatus; error: string | null }): React.JSX.Element | null {

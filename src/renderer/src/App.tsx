@@ -99,12 +99,13 @@ export default function App(): React.JSX.Element {
   const openFolder = (): void => void load(() => window.api.openFolder())
   const openEditor = useCallback(() => setEditing(true), [])
 
-  // Keeps the grid's "edited" badge in step with the sidecar files
+  // Keeps the grid's "edited" badge and the edited thumbnails in step with the sidecar files
   const markEdited = useCallback(
     (path: string, edited: boolean) =>
       setListing((l) => {
-        if (!l || !l.files.some((f) => f.path === path && Boolean(f.edited) !== edited)) return l
-        return { ...l, files: l.files.map((f) => (f.path === path ? { ...f, edited } : f)) }
+        // Every save gets a new time, so the grid and the viewer load the new render
+        if (!l || !l.files.some((f) => f.path === path)) return l
+        return { ...l, files: l.files.map((f) => (f.path === path ? { ...f, edited, editedAt: Date.now() } : f)) }
       }),
     []
   )
