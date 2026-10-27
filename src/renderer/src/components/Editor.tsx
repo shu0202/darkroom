@@ -39,6 +39,40 @@ const ASPECTS: { label: string; value: number | null }[] = [
   { label: '16 : 9', value: 16 / 9 }
 ]
 
+/** Tools in the rail at the right edge, like Lightroom's tool strip */
+type Tool = 'edit' | 'crop' | 'history'
+
+const TOOLS: { id: Tool; label: string; key: string; icon: React.ReactNode }[] = [
+  {
+    id: 'edit',
+    label: 'Edit',
+    key: 'E',
+    icon: (
+      <>
+        <path d="M4 7h16M4 12h16M4 17h16" />
+        <circle cx="9" cy="7" r="2" fill="var(--panel)" />
+        <circle cx="15" cy="12" r="2" fill="var(--panel)" />
+        <circle cx="8" cy="17" r="2" fill="var(--panel)" />
+      </>
+    )
+  },
+  { id: 'crop', label: 'Crop & Rotate', key: 'C', icon: <path d="M7 3v14h14M3 7h14v14" /> },
+  {
+    id: 'history',
+    label: 'History',
+    key: '⇧V',
+    icon: (
+      <>
+        <path d="M4.5 9.5A8 8 0 1 1 4 14" />
+        <path d="M4 5v4.5h4.5M12 8v4.5l3 2" />
+      </>
+    )
+  }
+]
+
+/** Groups the Edit tool holds; a dot on its rail button shows when any of them is changed */
+const EDIT_GROUPS = ['whiteBalance', 'tone', 'curves', 'color', 'colorBalance'] as const
+
 const isTyping = (el: Element | null): boolean =>
   el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement || (el instanceof HTMLInputElement && el.type !== 'range' && el.type !== 'checkbox')
 
@@ -49,7 +83,8 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
   const [ready, setReady] = useState(false)
   const [glError, setGlError] = useState<string | null>(null)
   const [compare, setCompare] = useState(false)
-  const [cropping, setCropping] = useState(false)
+  const [tool, setTool] = useState<Tool>('edit')
+  const cropping = tool === 'crop'
   const [exporting, setExporting] = useState(false)
   const [srcSize, setSrcSize] = useState<[number, number]>([1, 1])
   const [histogram, setHistogram] = useState<Histogram | null>(null)
@@ -134,11 +169,15 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
     return () => clearTimeout(t)
   }, [params, compare, ready, cropping])
 
-  const toggleCrop = useCallback(() => {
-    // The crop tool needs the whole frame on screen
-    zoom.command('fit')
-    setCropping((c) => !c)
-  }, [zoom.command])
+  const pickTool = useCallback(
+    (next: Tool) => {
+      // The crop tool needs the whole frame on screen
+      if (next === 'crop') zoom.command('fit')
+      setTool(next)
+    },
+    [zoom.command]
+  )
+  const toggleCrop = useCallback(() => pickTool(cropping ? 'edit' : 'crop'), [pickTool, cropping])
 
   const close = useCallback(() => {
     void flush().finally(onClose)
@@ -154,17 +193,23 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
       if ((e.key === 'e' || e.key === 'E') && (e.metaKey || e.ctrlKey)) {
         e.preventDefault()
         e.stopPropagation()
-        setCropping(false)
+        if (cropping) setTool('edit')
         setExporting(true)
       } else if (cropping && (e.key === 'Escape' || e.key === 'Enter')) {
         e.stopPropagation()
-        setCropping(false)
+        setTool('edit')
       } else if (e.key === 'Escape') {
         e.stopPropagation()
         close()
       } else if ((e.key === 'c' || e.key === 'C') && !e.metaKey && !e.ctrlKey && !e.altKey && !isTyping(document.activeElement)) {
         e.stopPropagation()
         toggleCrop()
+      } else if ((e.key === 'e' || e.key === 'E') && !e.metaKey && !e.ctrlKey && !e.altKey && !isTyping(document.activeElement)) {
+        e.stopPropagation()
+        pickTool('edit')
+      } else if (e.key === 'V' && e.shiftKey && !e.metaKey && !e.ctrlKey && !isTyping(document.activeElement)) {
+        e.stopPropagation()
+        pickTool('history')
       } else if (e.key === '\\' && !e.repeat) {
         e.stopPropagation()
         setCompare(true)
@@ -179,7 +224,7 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
       window.removeEventListener('keydown', onDown, true)
       window.removeEventListener('keyup', onUp, true)
     }
-  }, [close, cropping, toggleCrop, exporting])
+  }, [close, cropping, toggleCrop, pickTool, exporting])
 
   const change = <G extends 'whiteBalance' | 'tone' | 'color'>(group: G, key: keyof EditParams[G], value: number): void =>
     set({ ...params, [group]: { ...params[group], [key]: value } })
@@ -252,7 +297,7 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
         >
           Before
         </button>
-        <button onClick={() => (setCropping(false), setExporting(true))} title={`Export (${mod}E)`}>
+        <button onClick={() => (cropping && setTool('edit'), setExporting(true))} title={`Export (${mod}E)`}>
           Export…
         </button>
         <button
@@ -299,125 +344,134 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
         </div>
 
         <aside className="edit-panel" ref={setPanel}>
-          <Section title="Crop & Rotate" onReset={isDefaultGroup('geometry') ? undefined : () => resetGroup('geometry')}>
-            <div className="crop-tools">
-              <button className={cropping ? 'primary' : undefined} onClick={toggleCrop} title="Crop (C) · Enter or Esc to finish">
-                {cropping ? 'Done' : 'Crop'}
-              </button>
-              <select
-                value={aspectLabel}
-                onChange={(e) => setAspect(ASPECTS.find((a) => a.label === e.target.value)?.value ?? null)}
-                aria-label="Crop aspect ratio"
-              >
-                {ASPECTS.map((a) => (
-                  <option key={a.label}>{a.label}</option>
-                ))}
-              </select>
-              <button
-                className="icon"
-                disabled={geo.aspect === null || Math.abs(geo.aspect - 1) < 0.001}
-                onClick={() => {
-                  const aspect = 1 / geo.aspect!
-                  commit({ ...params, geometry: { ...geo, aspect, crop: fitAspect(geo.crop, aspect, fw, fh) } }, 'Aspect Ratio')
-                }}
-                title="Swap portrait / landscape"
-                aria-label="Swap portrait / landscape"
-              >
-                ⇄
-              </button>
-            </div>
-            <div className="crop-tools">
-              <button className="icon" onClick={() => commit({ ...params, geometry: rotateGeometry(geo, -1) }, 'Rotate Left')} title="Rotate left" aria-label="Rotate left">
-                ↺
-              </button>
-              <button className="icon" onClick={() => commit({ ...params, geometry: rotateGeometry(geo, 1) }, 'Rotate Right')} title="Rotate right" aria-label="Rotate right">
-                ↻
-              </button>
-              <button className={geo.flipH ? 'icon active' : 'icon'} onClick={() => commit({ ...params, geometry: flipGeometry(geo, 'h') }, 'Flip Horizontal')} title="Flip left–right" aria-label="Flip left–right">
-                ⇋
-              </button>
-              <button className={geo.flipV ? 'icon active' : 'icon'} onClick={() => commit({ ...params, geometry: flipGeometry(geo, 'v') }, 'Flip Vertical')} title="Flip top–bottom" aria-label="Flip top–bottom">
-                ⇵
-              </button>
-            </div>
-            <Slider
-              label="Straighten"
-              value={geo.straighten}
-              min={-45}
-              max={45}
-              step={0.1}
-              format={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}°`}
-              onChange={(v) => set({ ...params, geometry: { ...geo, straighten: v } })}
-              onCommit={() => commit()}
-              onReset={() => commit({ ...params, geometry: { ...geo, straighten: 0 } })}
-            />
-          </Section>
+          <h2 className="edit-panel-title">{TOOLS.find((t) => t.id === tool)!.label}</h2>
 
-          <Section title="White Balance" onReset={isDefaultGroup('whiteBalance') ? undefined : () => resetGroup('whiteBalance')}>
-            {slider('whiteBalance', 'temperature', 'Temperature', { min: -100, max: 100, format: signed, track: 'temp' })}
-            {slider('whiteBalance', 'tint', 'Tint', { min: -100, max: 100, format: signed, track: 'tint' })}
-          </Section>
+          {tool === 'crop' && (
+            <Section title="Crop & Rotate" onReset={isDefaultGroup('geometry') ? undefined : () => resetGroup('geometry')}>
+              <div className="crop-tools">
+                <button className={cropping ? 'primary' : undefined} onClick={toggleCrop} title="Crop (C) · Enter or Esc to finish">
+                  {cropping ? 'Done' : 'Crop'}
+                </button>
+                <select
+                  value={aspectLabel}
+                  onChange={(e) => setAspect(ASPECTS.find((a) => a.label === e.target.value)?.value ?? null)}
+                  aria-label="Crop aspect ratio"
+                >
+                  {ASPECTS.map((a) => (
+                    <option key={a.label}>{a.label}</option>
+                  ))}
+                </select>
+                <button
+                  className="icon"
+                  disabled={geo.aspect === null || Math.abs(geo.aspect - 1) < 0.001}
+                  onClick={() => {
+                    const aspect = 1 / geo.aspect!
+                    commit({ ...params, geometry: { ...geo, aspect, crop: fitAspect(geo.crop, aspect, fw, fh) } }, 'Aspect Ratio')
+                  }}
+                  title="Swap portrait / landscape"
+                  aria-label="Swap portrait / landscape"
+                >
+                  ⇄
+                </button>
+              </div>
+              <div className="crop-tools">
+                <button className="icon" onClick={() => commit({ ...params, geometry: rotateGeometry(geo, -1) }, 'Rotate Left')} title="Rotate left" aria-label="Rotate left">
+                  ↺
+                </button>
+                <button className="icon" onClick={() => commit({ ...params, geometry: rotateGeometry(geo, 1) }, 'Rotate Right')} title="Rotate right" aria-label="Rotate right">
+                  ↻
+                </button>
+                <button className={geo.flipH ? 'icon active' : 'icon'} onClick={() => commit({ ...params, geometry: flipGeometry(geo, 'h') }, 'Flip Horizontal')} title="Flip left–right" aria-label="Flip left–right">
+                  ⇋
+                </button>
+                <button className={geo.flipV ? 'icon active' : 'icon'} onClick={() => commit({ ...params, geometry: flipGeometry(geo, 'v') }, 'Flip Vertical')} title="Flip top–bottom" aria-label="Flip top–bottom">
+                  ⇵
+                </button>
+              </div>
+              <Slider
+                label="Straighten"
+                value={geo.straighten}
+                min={-45}
+                max={45}
+                step={0.1}
+                format={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}°`}
+                onChange={(v) => set({ ...params, geometry: { ...geo, straighten: v } })}
+                onCommit={() => commit()}
+                onReset={() => commit({ ...params, geometry: { ...geo, straighten: 0 } })}
+              />
+            </Section>
+          )}
 
-          <Section title="Tone" onReset={isDefaultGroup('tone') ? undefined : () => resetGroup('tone')}>
-            {slider('tone', 'exposure', 'Exposure', {
-              min: -5,
-              max: 5,
-              step: 0.05,
-              format: (v) => `${v > 0 ? '+' : ''}${v.toFixed(2)} EV`
-            })}
-            {slider('tone', 'contrast', 'Contrast', { min: -100, max: 100, format: signed })}
-            {slider('tone', 'brightness', 'Brightness', { min: -100, max: 100, format: signed })}
-          </Section>
+          {tool === 'edit' && (
+            <>
+              <Section title="White Balance" onReset={isDefaultGroup('whiteBalance') ? undefined : () => resetGroup('whiteBalance')}>
+                {slider('whiteBalance', 'temperature', 'Temperature', { min: -100, max: 100, format: signed, track: 'temp' })}
+                {slider('whiteBalance', 'tint', 'Tint', { min: -100, max: 100, format: signed, track: 'tint' })}
+              </Section>
 
-          <Section title="Curves" onReset={isDefaultGroup('curves') ? undefined : () => resetGroup('curves')}>
-            <CurveEditor
-              curves={params.curves}
-              histogram={histogram}
-              onChange={(curves) => set({ ...params, curves })}
-              onCommit={(curves) => commit(curves ? { ...params, curves } : undefined)}
-            />
-          </Section>
+              <Section title="Tone" onReset={isDefaultGroup('tone') ? undefined : () => resetGroup('tone')}>
+                {slider('tone', 'exposure', 'Exposure', {
+                  min: -5,
+                  max: 5,
+                  step: 0.05,
+                  format: (v) => `${v > 0 ? '+' : ''}${v.toFixed(2)} EV`
+                })}
+                {slider('tone', 'contrast', 'Contrast', { min: -100, max: 100, format: signed })}
+                {slider('tone', 'brightness', 'Brightness', { min: -100, max: 100, format: signed })}
+              </Section>
 
-          <Section title="Color" onReset={isDefaultGroup('color') ? undefined : () => resetGroup('color')}>
-            {slider('color', 'vibrance', 'Vibrance', { min: -100, max: 100, format: signed })}
-            {slider('color', 'saturation', 'Saturation', { min: -100, max: 100, format: signed })}
-          </Section>
+              <Section title="Curves" onReset={isDefaultGroup('curves') ? undefined : () => resetGroup('curves')}>
+                <CurveEditor
+                  curves={params.curves}
+                  histogram={histogram}
+                  onChange={(curves) => set({ ...params, curves })}
+                  onCommit={(curves) => commit(curves ? { ...params, curves } : undefined)}
+                />
+              </Section>
 
-          <Section title="Color Balance" onReset={isDefaultGroup('colorBalance') ? undefined : () => resetGroup('colorBalance')}>
-            {(['shadows', 'midtones', 'highlights'] as const).map((range) => {
-              const w = params.colorBalance[range]
-              return (
-                <div className="wheel" key={range}>
-                  <div className="wheel-head">
-                    <span className="swatch" style={{ background: w.amount ? `hsl(${w.hue} 80% 55%)` : 'transparent' }} />
-                    {range[0].toUpperCase() + range.slice(1)}
-                  </div>
-                  <Slider
-                    label="Hue"
-                    value={w.hue}
-                    min={0}
-                    max={360}
-                    format={(v) => `${Math.round(v)}°`}
-                    track="hue"
-                    onChange={(v) => changeWheel(range, 'hue', v)}
-                    onCommit={() => commit()}
-                    onReset={() => commit({ ...params, colorBalance: { ...params.colorBalance, [range]: { ...w, hue: 0 } } })}
-                  />
-                  <Slider
-                    label="Amount"
-                    value={w.amount}
-                    min={0}
-                    max={100}
-                    onChange={(v) => changeWheel(range, 'amount', v)}
-                    onCommit={() => commit()}
-                    onReset={() => commit({ ...params, colorBalance: { ...params.colorBalance, [range]: { ...w, amount: 0 } } })}
-                  />
-                </div>
-              )
-            })}
-          </Section>
+              <Section title="Color" onReset={isDefaultGroup('color') ? undefined : () => resetGroup('color')}>
+                {slider('color', 'vibrance', 'Vibrance', { min: -100, max: 100, format: signed })}
+                {slider('color', 'saturation', 'Saturation', { min: -100, max: 100, format: signed })}
+              </Section>
 
-          <Section title="History" detach={{ host: root, dock: panel }}>
+              <Section title="Color Balance" onReset={isDefaultGroup('colorBalance') ? undefined : () => resetGroup('colorBalance')}>
+                {(['shadows', 'midtones', 'highlights'] as const).map((range) => {
+                  const w = params.colorBalance[range]
+                  return (
+                    <div className="wheel" key={range}>
+                      <div className="wheel-head">
+                        <span className="swatch" style={{ background: w.amount ? `hsl(${w.hue} 80% 55%)` : 'transparent' }} />
+                        {range[0].toUpperCase() + range.slice(1)}
+                      </div>
+                      <Slider
+                        label="Hue"
+                        value={w.hue}
+                        min={0}
+                        max={360}
+                        format={(v) => `${Math.round(v)}°`}
+                        track="hue"
+                        onChange={(v) => changeWheel(range, 'hue', v)}
+                        onCommit={() => commit()}
+                        onReset={() => commit({ ...params, colorBalance: { ...params.colorBalance, [range]: { ...w, hue: 0 } } })}
+                      />
+                      <Slider
+                        label="Amount"
+                        value={w.amount}
+                        min={0}
+                        max={100}
+                        onChange={(v) => changeWheel(range, 'amount', v)}
+                        onCommit={() => commit()}
+                        onReset={() => commit({ ...params, colorBalance: { ...params.colorBalance, [range]: { ...w, amount: 0 } } })}
+                      />
+                    </div>
+                  )
+                })}
+              </Section>
+            </>
+          )}
+
+          {/* Always rendered: a floating History stays on screen whichever tool is open */}
+          <Section title="History" detach={{ host: root, dock: panel }} hidden={tool !== 'history'} onDock={() => setTool('history')}>
             <HistoryPanel
               original={{ name: file.name, thumb: originalThumbUrl(file), params: edits.original }}
               snapshots={snapshots}
@@ -430,6 +484,27 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
             />
           </Section>
         </aside>
+
+        <nav className="tool-rail" aria-label="Tools">
+          {TOOLS.map((t) => {
+            const changed = t.id === 'edit' ? EDIT_GROUPS.some((g) => !isDefaultGroup(g)) : t.id === 'crop' && !isDefaultGroup('geometry')
+            return (
+              <button
+                key={t.id}
+                className={tool === t.id ? 'tool active' : 'tool'}
+                onClick={() => pickTool(t.id)}
+                aria-pressed={tool === t.id}
+                aria-label={t.label}
+                title={`${t.label} (${t.key})`}
+              >
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                  {t.icon}
+                </svg>
+                {changed && <span className="tool-dot" aria-hidden />}
+              </button>
+            )
+          })}
+        </nav>
       </div>
       {exporting && <ExportDialog file={file} onClose={() => setExporting(false)} beforeExport={flush} />}
     </div>
@@ -455,12 +530,18 @@ function Section({
   title,
   onReset,
   detach,
+  hidden,
+  onDock,
   children
 }: {
   title: string
   onReset?: () => void
   /** Lets the section be dragged out of the panel and moved around the editor */
   detach?: Detach
+  /** Not shown in the panel; a floating section still shows */
+  hidden?: boolean
+  /** Called when a floating section is docked again */
+  onDock?: () => void
   children: React.ReactNode
 }): React.JSX.Element | null {
   const [open, setOpen] = useState(() => !closedSections().has(title))
@@ -486,6 +567,7 @@ function Section({
   }
 
   const place = (next: FloatPos | null): void => {
+    if (!next) onDock?.()
     setPos(next)
     const all = floatingSections()
     if (next) all[title] = next
@@ -587,8 +669,13 @@ function Section({
       {open && <div className="edit-section-body">{children}</div>}
     </section>
   )
-  if (!floating) return section
-  return createPortal(section, detach.host!)
+  if (!floating) return hidden ? null : section
+  return (
+    <>
+      {!hidden && <p className="muted small float-note">{title} floats over the photo. Drag it back here, or use its dock button.</p>}
+      {createPortal(section, detach.host!)}
+    </>
+  )
 }
 
 const SECTIONS_KEY = 'darkroom.editor.closedSections'

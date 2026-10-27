@@ -60,6 +60,23 @@ Estimate: 1–2 weeks.
 - [x] Thumbnails and the viewer show the edited result: a hidden render-worker window runs the same GPU pipeline; results are cached by a hash of the edits (`src/main/edited.ts`, `src/main/renderWorker.ts`)
 - [x] Crop (free / original / 1:1 / 5:4 / 4:3 / 3:2 / 16:9, portrait swap), rotate 90°, straighten ±45° (auto-zoom, no empty corners), flip — **C** opens the crop tool
 - [x] Export (**⌘E** in the viewer or editor): full-resolution GPU render, JPEG or 16-bit TIFF with an sRGB profile, optional long-edge size, to `Exports/` next to the photo or a chosen folder; never overwrites
+- [x] Tool rail at the right edge, like Lightroom's tool strip: **Edit** (E), **Crop & Rotate** (C), **History** (⇧V); a dot shows the tools that have changes
+- [ ] **Light: Highlights, Shadows, Whites, Blacks** (high priority)
+  - [ ] Four sliders, −100 … +100, in the Tone section after Contrast
+  - [ ] Global for now: smooth luminance weights per range (no blur), in the `tone` pass after exposure / contrast; Whites / Blacks move the end points, Highlights / Shadows bend the upper / lower range
+  - [ ] Scale all channels by the same factor, so hues do not shift (as contrast does now)
+  - [ ] Phase 4 replaces the Highlights / Shadows weights with the edge-aware filter; the sliders and sidecar values stay the same
+- [ ] **Color mixer (HSL)** (high priority)
+  - [ ] 8 color ranges: red, orange, yellow, green, aqua, blue, purple, magenta
+  - [ ] Hue, Saturation and Luminance per range, −100 … +100; tabs in a new Color Mixer section
+  - [ ] GPU: smooth hue weights (overlapping ranges, no hard edges), in the `color` pass; low-saturation pixels get less change, so greys stay grey
+  - [ ] Optional later: targeted adjustment (drag on the photo to change the color under the pointer)
+- [ ] **Grain and vignette** (high priority)
+  - [ ] Grain: Amount, Size, Roughness; luminance-weighted (strongest in midtones), fixed seed per photo, so the grain does not change between renders
+  - [ ] Grain scales with the output size, so a proxy, a thumbnail and a full-resolution export look the same
+  - [ ] Vignette: Amount (−100 … +100), Midpoint, Feather, Roundness; follows the crop (post-crop vignette), applied in linear light
+  - [ ] New Effects section in the Edit tool; new pass after `color`, before `output`
+- [ ] Sidecar: new groups `light`, `colorMixer`, `effects` (old sidecars load with defaults); history labels and Reset for each group
 - [ ] Copy EXIF (camera, lens, date) into exports
 - [ ] Viewer preview of edited photos at full resolution (now: editor-proxy size, 2560 px)
 - [ ] **Presets**
@@ -102,7 +119,7 @@ Estimate: about 1 week.
 
 Estimate: 3–6 weeks.
 
-- [ ] Shadows / highlights with an edge-aware filter (guided or bilateral) to prevent halos
+- [ ] Shadows / highlights with an edge-aware filter (guided or bilateral) to prevent halos (upgrades the global phase 2 sliders)
 - [ ] **Film negative conversion** (like Negative Lab Pro). Estimate: 1–2 weeks. Best on RAW camera scans (needs phase 3 linear data).
   - [ ] Film type: color negative, B&W negative, slide (positive)
   - [ ] Film base: click the clear film border (or auto-detect it) to sample the orange mask; divide it out per channel

@@ -516,7 +516,7 @@ button.stock.selected {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 1fr 300px;
+  grid-template-columns: 1fr 300px 48px;
 }
 .edit-stage {
   position: relative;
@@ -1085,4 +1085,57 @@ input[type='range']:focus-visible::-webkit-slider-thumb {
 }
 .export-actions .spacer {
   flex: 1;
+}
+
+/* Tool rail at the right edge, like Lightroom's tool strip */
+.edit-panel-title {
+  margin: 12px 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.tool-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 0;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+}
+.tool-rail .tool {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: 6px;
+  color: var(--muted);
+}
+.tool-rail .tool:hover {
+  color: var(--text);
+}
+.tool-rail .tool.active {
+  background: var(--tile);
+  color: #fff;
+}
+.tool-rail .tool:focus-visible {
+  outline: 1px solid var(--accent);
+}
+/* The tool has changes */
+.tool-dot {
+  position: absolute;
+  top: 50%;
+  right: -5px;
+  width: 4px;
+  height: 4px;
+  margin-top: -2px;
+  border-radius: 50%;
+  background: var(--text);
+}
+.float-note {
+  margin: 12px 0;
+  line-height: 1.5;
 }
