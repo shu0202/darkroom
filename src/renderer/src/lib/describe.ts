@@ -4,15 +4,37 @@ import { defaultParams, sameParams, type EditGroup, type EditParams } from '../.
 const NAMES: Record<EditGroup, { name: string; keys: Record<string, string> }> = {
   geometry: {
     name: 'Crop & Rotate',
-    keys: { rotate: 'Rotate', flipH: 'Flip Horizontal', flipV: 'Flip Vertical', straighten: 'Straighten', crop: 'Crop', aspect: 'Aspect Ratio' }
+    keys: { rotate: 'Rotate', flipH: 'Flip Horizontal', flipV: 'Flip Vertical', straighten: 'Straighten', vertical: 'Vertical', horizontal: 'Horizontal', crop: 'Crop', aspect: 'Aspect Ratio' }
   },
   whiteBalance: { name: 'White Balance', keys: { temperature: 'Temperature', tint: 'Tint' } },
   tone: { name: 'Tone', keys: { exposure: 'Exposure', contrast: 'Contrast', brightness: 'Brightness' } },
   curves: { name: 'Curves', keys: { rgb: 'RGB Curve', red: 'Red Curve', green: 'Green Curve', blue: 'Blue Curve' } },
   color: { name: 'Color', keys: { vibrance: 'Vibrance', saturation: 'Saturation' } },
+  light: { name: 'Light', keys: { highlights: 'Highlights', shadows: 'Shadows', whites: 'Whites', blacks: 'Blacks' } },
+  colorMixer: {
+    name: 'Color Mixer',
+    keys: {
+      red: 'Red Mix',
+      orange: 'Orange Mix',
+      yellow: 'Yellow Mix',
+      green: 'Green Mix',
+      aqua: 'Aqua Mix',
+      blue: 'Blue Mix',
+      purple: 'Purple Mix',
+      magenta: 'Magenta Mix'
+    }
+  },
+  effects: { name: 'Effects', keys: { grain: 'Grain', vignette: 'Vignette' } },
   colorBalance: {
-    name: 'Color Balance',
-    keys: { shadows: 'Shadows Color', midtones: 'Midtones Color', highlights: 'Highlights Color' }
+    name: 'Color Grading',
+    keys: {
+      shadows: 'Shadows Grading',
+      midtones: 'Midtones Grading',
+      highlights: 'Highlights Grading',
+      global: 'Global Grading',
+      blending: 'Grading Blending',
+      balance: 'Grading Balance'
+    }
   }
 }
 

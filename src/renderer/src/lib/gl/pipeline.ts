@@ -1,14 +1,16 @@
-import { defaultParams, type EditParams } from '../../../../shared/edits'
+import { defaultParams, MIX_RANGES, type ColorWheel, type EditParams } from '../../../../shared/edits'
 import { curvesLut, LUT_SIZE } from '../curves'
 import { hueOffset, toGl, whiteBalanceMatrix } from './color'
-import { coverScale, frameSize, outputSize } from './geometry'
+import { frameSize, outputSize, warpMatrix } from './geometry'
 
 /**
  * WebGL2 edit pipeline. The source is sampled as sRGB (the GPU decodes it to linear light),
  * every pass works in linear light on float textures, and the last pass encodes to sRGB.
  *
  *   source ─► develop ─► tone ─► curves ─► color ─► output ─► canvas
- *             (WB, exposure) (contrast, brightness) (tone curves) (vibrance, saturation, color balance)
+ *   develop: white balance, exposure · tone: contrast, brightness, highlights / shadows / whites / blacks
+ *   curves · color: vibrance, saturation, color mixer, color balance
+ *   output: crop and geometry, vignette, grain, sRGB encoding
  *
  * New tools (masks, denoise, …) are new passes in PASSES.
  */
@@ -18,6 +20,7 @@ type Uniform =
   | { kind: '2f'; value: [number, number] }
   | { kind: '3f'; value: [number, number, number] }
   | { kind: '4f'; value: [number, number, number, number] }
+  | { kind: '1fv'; value: number[] }
   | { kind: 'mat3'; value: Float32Array }
   /**
    * A 1D RGBA lookup table, uploaded as a texture. `key` identifies the content:
@@ -32,6 +35,9 @@ interface RenderContext {
   height: number
   /** Ignore the crop (the crop tool shows the whole frame) */
   fullFrame: boolean
+  /** Size of the rendered result in pixels */
+  outWidth: number
+  outHeight: number
 }
 
 interface PassDef {
@@ -69,11 +75,15 @@ const v3 = (value: [number, number, number]): Uniform => ({ kind: '3f', value })
 
 /** Color balance offsets are added in a perceptual (gamma 2.2) space */
 const WHEEL_STRENGTH = 0.12
+/** Largest luminance offset of a color grading range, in perceptual (gamma) units */
+const WHEEL_LUMINANCE = 0.15
 
-const wheel = (w: { hue: number; amount: number }): Uniform => {
+/** Tint plus luminance of a color grading wheel, as one offset in gamma space */
+const wheel = (w: ColorWheel): Uniform => {
   const [r, g, b] = hueOffset(w.hue)
   const k = (w.amount / 100) * WHEEL_STRENGTH
-  return v3([r * k, g * k, b * k])
+  const l = (w.luminance / 100) * WHEEL_LUMINANCE
+  return v3([r * k + l, g * k + l, b * k + l])
 }
 
 export const PASSES: PassDef[] = [
@@ -96,6 +106,7 @@ void main() {
     frag: `${HEAD}
 uniform float uContrast;   // slope in log2 space around 18% grey; 1 = no change
 uniform float uBrightness; // midtone exponent on perceptual luminance; 1 = no change
+uniform vec4 uLight;       // highlights, shadows, whites, blacks; −1 … +1
 void main() {
   vec3 c = max(texture(uInput, vUv).rgb, 0.0);
   float y = max(dot(c, LUMA), 1e-6);
@@ -103,13 +114,21 @@ void main() {
   // Curve fixes black and white; above white it continues straight so highlights stay smooth
   float e = pow(t, 1.0 / 2.2);
   e = e <= 1.0 ? pow(e, uBrightness) : 1.0 + uBrightness * (e - 1.0);
+  // Shadows / highlights: bumps that are zero at black and white and peak at 1/3 and 2/3.
+  // 0.9 keeps the curve rising everywhere (no tone reversals), even with both at ±100.
+  if (e < 1.0) e += 0.9 * (uLight.y * e * (1.0 - e) * (1.0 - e) + uLight.x * e * e * (1.0 - e));
+  // Whites / blacks move the end points, like levels
+  float black = -0.1 * uLight.w;
+  float white = 1.0 - 0.15 * uLight.z;
+  e = max((e - black) / (white - black), 0.0);
   t = pow(e, 2.2);
   // Scale all channels by the same factor, so hues do not shift
   outColor = vec4(c * (t / y), 1.0);
 }`,
     uniforms: (p) => ({
       uContrast: f(1 + (p.tone.contrast / 100) * 0.6),
-      uBrightness: f(Math.pow(2, -p.tone.brightness / 100))
+      uBrightness: f(Math.pow(2, -p.tone.brightness / 100)),
+      uLight: { kind: '4f', value: [p.light.highlights / 100, p.light.shadows / 100, p.light.whites / 100, p.light.blacks / 100] }
     })
   },
   {
@@ -141,6 +160,26 @@ uniform float uVibrance;
 uniform vec3 uShadows;
 uniform vec3 uMidtones;
 uniform vec3 uHighlights;
+uniform vec3 uGlobal;
+uniform float uBalance; // exponent on luminance; < 1 = more pixels count as highlights
+uniform float uSharpen; // >= 1: narrows the ranges (Blending below 50)
+uniform float uSpread;  // 0 … 0.75: mixes all ranges into each other (Blending above 50)
+uniform float uMixHue[8]; // color mixer, −1 … +1 per range
+uniform float uMixSat[8];
+uniform float uMixLum[8];
+// Range centers in degrees: red, orange, yellow, green, aqua, blue, purple, magenta
+const float CENTERS[8] = float[8](0.0, 30.0, 60.0, 120.0, 180.0, 240.0, 270.0, 300.0);
+vec3 rgb2hsv(vec3 c) {
+  vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
+  vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
+  vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
+  float d = q.x - min(q.w, q.y);
+  return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + 1e-10)), d / (q.x + 1e-10), q.x);
+}
+vec3 hsv2rgb(vec3 c) {
+  vec3 p = abs(fract(c.xxx + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0);
+  return c.z * mix(vec3(1.0), clamp(p - 1.0, 0.0, 1.0), c.y);
+}
 void main() {
   vec3 c = max(texture(uInput, vUv).rgb, 0.0);
   float y = dot(c, LUMA);
@@ -151,12 +190,46 @@ void main() {
   float vib = uVibrance > 0.0 ? uVibrance * (1.0 - sat) : uVibrance;
   c = mix(vec3(y), c, (1.0 + vib) * uSaturation);
   c = max(c, 0.0);
-
   vec3 e = pow(c, vec3(1.0 / 2.2));
-  float l = clamp(pow(max(y, 0.0), 1.0 / 2.2), 0.0, 1.0);
+
+  // Color mixer: each hue sits between two range centers and takes a smooth blend of both
+  vec3 hsv = rgb2hsv(e);
+  float h = hsv.x * 360.0;
+  int i = 7;
+  float fr = (h - 300.0) / 60.0;
+  for (int k = 0; k < 7; k++) {
+    if (h >= CENTERS[k] && h < CENTERS[k + 1]) {
+      i = k;
+      fr = (h - CENTERS[k]) / (CENTERS[k + 1] - CENTERS[k]);
+    }
+  }
+  int j = (i + 1) % 8;
+  float s = smoothstep(0.0, 1.0, fr);
+  // Greys and near-greys have no clear hue, so they change little or not at all
+  float strength = smoothstep(0.02, 0.2, hsv.y);
+  float dh = mix(uMixHue[i], uMixHue[j], s) * strength;
+  float ds = mix(uMixSat[i], uMixSat[j], s) * strength;
+  float dl = mix(uMixLum[i], uMixLum[j], s) * strength;
+  if (dh != 0.0 || ds != 0.0 || dl != 0.0) {
+    float before = dot(pow(e, vec3(2.2)), LUMA);
+    hsv.x = fract(hsv.x + dh * 30.0 / 360.0);
+    hsv.y = clamp(hsv.y * (1.0 + ds), 0.0, 1.0);
+    vec3 lin = pow(hsv2rgb(hsv), vec3(2.2));
+    // Hue and saturation keep the brightness (as Lightroom does); only Luminance changes it,
+    // by up to ±1.2 stops
+    float after = dot(lin, LUMA);
+    lin *= (after > 1e-6 ? before / after : 1.0) * exp2(dl * 1.2);
+    e = pow(lin, vec3(1.0 / 2.2));
+  }
+
+  // Color grading. With Blending 50 and Balance 0 the weights are (1 − l)², 2l(1 − l), l²
+  float l = clamp(pow(max(dot(pow(e, vec3(2.2)), LUMA), 0.0), 1.0 / 2.2), 0.0, 1.0);
+  l = pow(l, uBalance);
   float ws = (1.0 - l) * (1.0 - l);
   float wh = l * l;
-  e += ws * uShadows + (1.0 - ws - wh) * uMidtones + wh * uHighlights;
+  vec3 w = vec3(ws, max(1.0 - ws - wh, 0.0), wh);
+  w = mix(pow(w, vec3(uSharpen)), vec3(1.0), uSpread);
+  e += w.x * uShadows + w.y * uMidtones + w.z * uHighlights + uGlobal;
   outColor = vec4(pow(max(e, 0.0), vec3(2.2)), 1.0);
 }`,
     uniforms: (p) => ({
@@ -164,44 +237,112 @@ void main() {
       uVibrance: f(p.color.vibrance / 100),
       uShadows: wheel(p.colorBalance.shadows),
       uMidtones: wheel(p.colorBalance.midtones),
-      uHighlights: wheel(p.colorBalance.highlights)
+      uHighlights: wheel(p.colorBalance.highlights),
+      uGlobal: wheel(p.colorBalance.global),
+      uBalance: f(Math.pow(2, -p.colorBalance.balance / 100)),
+      uSharpen: f(1 + Math.max(0, 0.5 - p.colorBalance.blending / 100) * 2),
+      uSpread: f(Math.max(0, p.colorBalance.blending / 100 - 0.5) * 2 * 0.75),
+      uMixHue: { kind: '1fv', value: MIX_RANGES.map((r) => p.colorMixer[r].hue / 100) },
+      uMixSat: { kind: '1fv', value: MIX_RANGES.map((r) => p.colorMixer[r].saturation / 100) },
+      uMixLum: { kind: '1fv', value: MIX_RANGES.map((r) => p.colorMixer[r].luminance / 100) }
     })
   },
   {
     name: 'output',
-    // Crop, straighten, flip and quarter turns, then sRGB encoding. Coordinates here are
-    // 0–1 with the origin top left (y down); textures have the origin bottom left.
+    // Crop, straighten, perspective, flip and quarter turns, then sRGB encoding. Coordinates
+    // here are 0–1 with the origin top left (y down); textures have the origin bottom left.
     frag: `${HEAD}
 uniform vec4 uCrop;     // x, y, w, h in the frame
 uniform vec2 uFrame;    // frame size in pixels
-uniform float uAngle;   // straighten, radians, clockwise
-uniform float uScale;   // zoom that hides the corners a straightened photo leaves
+uniform mat3 uWarp;     // output → source, pixels from the frame center: straighten, perspective, zoom
 uniform float uQuarter; // quarter turns clockwise
 uniform vec2 uFlip;     // 1 = flip left–right / top–bottom
+uniform vec2 uOut;      // output size in pixels
+uniform vec4 uVig;      // vignette: amount (−1 … 1), start, width, roundness (−1 … 1)
+uniform vec3 uGrain;    // grain: strength, cell size in output pixels, roughness (0 … 1)
+// Grain is noise fixed to the photo (same seed every render), so it never flickers or changes
+uint hash(uvec2 p) {
+  p = p * uvec2(1597334673u, 3812015801u);
+  uint n = (p.x ^ p.y) * 1597334673u;
+  n ^= n >> 16;
+  n *= 2246822519u;
+  n ^= n >> 13;
+  return n;
+}
+float rnd(vec2 cell) {
+  return float(hash(uvec2(ivec2(cell) + 65536))) / 4294967295.0 - 0.5;
+}
+float vnoise(vec2 x) {
+  vec2 i = floor(x);
+  vec2 f = fract(x);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(rnd(i), rnd(i + vec2(1.0, 0.0)), u.x), mix(rnd(i + vec2(0.0, 1.0)), rnd(i + vec2(1.0, 1.0)), u.x), u.y);
+}
 void main() {
   vec2 t = vec2(vUv.x, 1.0 - vUv.y);
   vec2 p = (uCrop.xy + t * uCrop.zw - 0.5) * uFrame;
-  float c = cos(uAngle);
-  float s = sin(uAngle);
-  vec2 o = vec2(c * p.x + s * p.y, -s * p.x + c * p.y) / uScale / uFrame + 0.5;
+  vec3 q = uWarp * vec3(p, 1.0);
+  vec2 o = q.xy / q.z / uFrame + 0.5;
   if (uFlip.x > 0.5) o.x = 1.0 - o.x;
   if (uFlip.y > 0.5) o.y = 1.0 - o.y;
   vec2 src = uQuarter < 0.5 ? o : uQuarter < 1.5 ? vec2(o.y, 1.0 - o.x) : uQuarter < 2.5 ? 1.0 - o : vec2(1.0 - o.y, o.x);
-  vec3 col = clamp(texture(uInput, vec2(src.x, 1.0 - src.y)).rgb, 0.0, 1.0);
+  vec3 col = max(texture(uInput, vec2(src.x, 1.0 - src.y)).rgb, 0.0);
+
+  // Vignette, in linear light, over the cropped result. Roundness > 0 pulls the oval toward a
+  // circle; < 0 toward a rounded rectangle.
+  if (uVig.x != 0.0) {
+    vec2 d = (t - 0.5) * 2.0;
+    float aspect = uOut.x / uOut.y;
+    if (uVig.w > 0.0) {
+      if (aspect > 1.0) d.x *= mix(1.0, aspect, uVig.w);
+      else d.y *= mix(1.0, 1.0 / aspect, uVig.w);
+    }
+    float n = 2.0 + max(-uVig.w, 0.0) * 6.0;
+    float r = pow(pow(abs(d.x), n) + pow(abs(d.y), n), 1.0 / n);
+    float v = smoothstep(uVig.y, uVig.y + uVig.z, r);
+    // Up to 2 stops darker, or 1.5 stops lighter, at the edges
+    col *= exp2(v * uVig.x * (uVig.x < 0.0 ? 2.0 : 1.5));
+  }
+
+  col = clamp(col, 0.0, 1.0);
   vec3 srgb = mix(col * 12.92, 1.055 * pow(col, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, col));
-  outColor = vec4(srgb, 1.0);
+
+  // Grain, in display space, strongest in the midtones
+  if (uGrain.x > 0.0) {
+    vec2 px = t * uOut;
+    float base = vnoise(px / uGrain.y);
+    float fine = vnoise(px / (uGrain.y * 0.5) + 17.0);
+    float clumps = 1.0 + 1.2 * vnoise(px / (uGrain.y * 6.0) + 41.0);
+    float g = mix(base, (0.6 * base + 0.8 * fine) * clumps, uGrain.z);
+    // Grain smaller than a pixel averages out, as it would in a smaller print
+    float amp = uGrain.x * min(1.0, uGrain.y);
+    float l = dot(srgb, LUMA);
+    srgb += g * amp * (0.25 + 3.0 * l * (1.0 - l));
+  }
+  outColor = vec4(clamp(srgb, 0.0, 1.0), 1.0);
 }`,
     uniforms: (p, ctx) => {
       const g = p.geometry
       const [fw, fh] = frameSize(ctx.width, ctx.height, g.rotate)
       const c = ctx.fullFrame ? { x: 0, y: 0, w: 1, h: 1 } : g.crop
+      const v = p.effects.vignette
+      const gr = p.effects.grain
       return {
         uCrop: { kind: '4f', value: [c.x, c.y, c.w, c.h] },
         uFrame: { kind: '2f', value: [fw, fh] },
-        uAngle: f((g.straighten * Math.PI) / 180),
-        uScale: f(coverScale(fw, fh, g.straighten)),
+        uWarp: { kind: 'mat3', value: toGl(warpMatrix(fw, fh, g)) },
         uQuarter: f(g.rotate),
-        uFlip: { kind: '2f', value: [g.flipH ? 1 : 0, g.flipV ? 1 : 0] }
+        uFlip: { kind: '2f', value: [g.flipH ? 1 : 0, g.flipV ? 1 : 0] },
+        uOut: { kind: '2f', value: [ctx.outWidth, ctx.outHeight] },
+        uVig: {
+          kind: '4f',
+          value: [v.amount / 100, 0.1 + (v.midpoint / 100) * 0.9, 0.05 + (v.feather / 100) * 1.3, v.roundness / 100]
+        },
+        uGrain: {
+          kind: '3f',
+          // Cell size follows the frame's long edge, so proxy, thumbnail and export match
+          value: [(gr.amount / 100) * 0.33, (0.0004 + (gr.size / 100) * 0.0021) * Math.max(fw, fh), gr.roughness / 100]
+        }
       }
     }
   }
@@ -381,7 +522,7 @@ export class EditPipeline {
   private run(params: EditParams, opts: RenderOptions, output: WebGLFramebuffer | null, outW: number, outH: number): Histogram | null {
     let histogram: Histogram | null = null
     const { gl } = this
-    const ctx: RenderContext = { width: this.width, height: this.height, fullFrame: opts.fullFrame ?? false }
+    const ctx: RenderContext = { width: this.width, height: this.height, fullFrame: opts.fullFrame ?? false, outWidth: outW, outHeight: outH }
     gl.viewport(0, 0, this.width, this.height)
     gl.bindVertexArray(this.vao)
 
@@ -402,6 +543,7 @@ export class EditPipeline {
         else if (u.kind === '2f') gl.uniform2f(loc, ...u.value)
         else if (u.kind === '3f') gl.uniform3f(loc, ...u.value)
         else if (u.kind === '4f') gl.uniform4f(loc, ...u.value)
+        else if (u.kind === '1fv') gl.uniform1fv(loc, u.value)
         else if (u.kind === 'mat3') gl.uniformMatrix3fv(loc, false, u.value)
         else {
           gl.activeTexture(gl.TEXTURE0 + unit)
@@ -535,7 +677,7 @@ export class EditPipeline {
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
       throw new Error(`Pass "${def.name}" does not link: ${gl.getProgramInfoLog(program)}`)
     }
-    const names = Object.keys(def.uniforms(defaultParams(), { width: 1, height: 1, fullFrame: false }))
+    const names = Object.keys(def.uniforms(defaultParams(), { width: 1, height: 1, fullFrame: false, outWidth: 1, outHeight: 1 }))
     return {
       def,
       program,

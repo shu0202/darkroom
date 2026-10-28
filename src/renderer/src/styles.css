@@ -505,6 +505,14 @@ button.stock.selected {
   border-color: var(--accent);
   color: var(--accent);
 }
+/* Icon-only bar buttons (undo / redo): same height as the text buttons */
+.editor-bar button.bar-icon {
+  display: grid;
+  place-items: center;
+  /* 16px icon + 11px padding + 2px border = the 29px of a text button */
+  padding: 5.5px 8px;
+  line-height: 0;
+}
 .save-badge {
   font-size: 12px;
 }
@@ -708,21 +716,12 @@ input[type='range']:focus-visible::-webkit-slider-thumb {
   box-shadow: 0 0 0 2px var(--panel);
   border-color: var(--accent);
 }
-.wheel {
-  padding: 4px 0 8px;
-}
 .wheel-head {
   display: flex;
   align-items: center;
   gap: 6px;
   font-size: 12px;
   font-weight: 600;
-}
-.swatch {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  border: 1px solid #555;
 }
 
 /* Curve editor */
@@ -1138,4 +1137,183 @@ input[type='range']:focus-visible::-webkit-slider-thumb {
 .float-note {
   margin: 12px 0;
   line-height: 1.5;
+}
+
+/* Color mixer */
+/* Row of color circles; the picked one has a ring, a dot under a circle = that color has changes */
+.mixer-swatches {
+  display: flex;
+  justify-content: space-between;
+  margin: 2px 0 8px;
+}
+.mixer-swatch {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--swatch);
+  box-shadow: 0 0 0 2px var(--panel);
+}
+.mixer-swatch:hover:not(:disabled) {
+  box-shadow: 0 0 0 2px var(--panel), 0 0 0 3px #666;
+}
+.mixer-swatch.active {
+  box-shadow: 0 0 0 2px var(--panel), 0 0 0 3.5px var(--text);
+}
+.mixer-swatch:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--panel), 0 0 0 3.5px var(--accent);
+}
+.mixer-dot {
+  position: absolute;
+  left: 50%;
+  bottom: -8px;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+/* A slider with its own gradient track (color mixer ranges) */
+.slider input.track-custom::-webkit-slider-runnable-track {
+  background: var(--track);
+}
+
+/* Color grading */
+.grade-views {
+  display: flex;
+  justify-content: space-between;
+  margin: 2px 0 10px;
+}
+.grade-view {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 28px;
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: 6px;
+  color: var(--muted);
+}
+.grade-view:hover {
+  color: var(--text);
+}
+.grade-view.active {
+  background: var(--tile);
+  color: #fff;
+}
+.grade-view .mixer-dot {
+  bottom: -5px;
+}
+.grade-3way {
+  display: grid;
+  gap: 6px;
+}
+.grade-3way > .grade-cell {
+  width: calc(50% - 6px);
+  justify-self: center;
+}
+.grade-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.grade-cell {
+  display: grid;
+  justify-items: center;
+  min-width: 0;
+}
+.grade-cell .slider {
+  width: 100%;
+}
+.grade-wheel {
+  position: relative;
+  flex: none;
+  border-radius: 50%;
+  touch-action: none;
+  cursor: crosshair;
+}
+/* Thin ring outside the disc: drag it to change only the hue */
+.grade-wheel::before {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border: 1px solid #3a3a3a;
+  border-radius: 50%;
+}
+.grade-wheel:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+.grade-disc {
+  position: absolute;
+  border-radius: 50%;
+}
+.grade-handle,
+.grade-ring-handle {
+  position: absolute;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.grade-handle {
+  width: 12px;
+  height: 12px;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+}
+.grade-ring-handle {
+  width: 6px;
+  height: 6px;
+  background: #e8e8e8;
+}
+.grade-exact {
+  justify-self: start;
+  margin-top: 2px;
+  font-size: 11px;
+}
+.grade-split {
+  margin-top: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.effect-group {
+  padding: 4px 0 8px;
+}
+
+/* Sub-groups inside an edit section (Curve, Color Mixer, Color Grading) */
+.sub-label {
+  margin: 4px 0 2px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.sub-section {
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+}
+.sub-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.sub-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  background: none;
+  border: none;
+  font-size: 12px;
+  font-weight: 600;
+}
+.sub-section.closed .sub-toggle svg {
+  transform: rotate(-90deg);
+}
+.sub-section-body {
+  padding-top: 4px;
 }

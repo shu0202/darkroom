@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { defaultParams, sameParams, type ColorWheel, type EditParams } from '../../../shared/edits'
+import { defaultEffects, defaultParams, sameParams, type EditParams } from '../../../shared/edits'
 import type { MediaEntry } from '../../../shared/types'
 import { originalThumbUrl, proxyUrl } from '../lib/format'
+import ColorGrading from './ColorGrading'
+import ColorMixer from './ColorMixer'
 import CropOverlay from './CropOverlay'
 import CurveEditor from './CurveEditor'
 import ExportDialog from './ExportDialog'
+import Slider from './Slider'
 import HistoryPanel, { type Snapshot } from './HistoryPanel'
 import { fitAspect, flipGeometry, frameSize, rotateGeometry } from '../lib/gl/geometry'
 import { EditPipeline, type Histogram } from '../lib/gl/pipeline'
@@ -20,8 +23,6 @@ interface Props {
   onClose(): void
   onSaved(path: string, edited: boolean): void
 }
-
-type Range = keyof EditParams['colorBalance']
 
 /** Pause after the last change before the histogram is counted again */
 const HISTOGRAM_DELAY_MS = 120
@@ -226,15 +227,12 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
     }
   }, [close, cropping, toggleCrop, pickTool, exporting])
 
-  const change = <G extends 'whiteBalance' | 'tone' | 'color'>(group: G, key: keyof EditParams[G], value: number): void =>
+  const change = <G extends 'whiteBalance' | 'tone' | 'light' | 'color'>(group: G, key: keyof EditParams[G], value: number): void =>
     set({ ...params, [group]: { ...params[group], [key]: value } })
-
-  const changeWheel = (range: Range, key: keyof ColorWheel, value: number): void =>
-    set({ ...params, colorBalance: { ...params.colorBalance, [range]: { ...params.colorBalance[range], [key]: value } } })
 
   const resetGroup = (group: keyof EditParams): void => commit({ ...params, [group]: defaultParams()[group] })
 
-  const slider = <G extends 'whiteBalance' | 'tone' | 'color'>(
+  const slider = <G extends 'whiteBalance' | 'tone' | 'light' | 'color'>(
     group: G,
     key: keyof EditParams[G] & string,
     label: string,
@@ -282,11 +280,17 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
         <h2 title={file.name}>{file.name}</h2>
         <SaveBadge status={edits.status} error={edits.error} />
         <div className="spacer" />
-        <button disabled={!edits.canUndo} onClick={undo} title={`Undo (${mod}Z)`}>
-          Undo
+        <button className="bar-icon" disabled={!edits.canUndo} onClick={undo} aria-label="Undo" title={`Undo (${mod}Z)`}>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M9 14 4 9l5-5" />
+            <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+          </svg>
         </button>
-        <button disabled={!edits.canRedo} onClick={redo} title={`Redo (${mod}⇧Z)`}>
-          Redo
+        <button className="bar-icon" disabled={!edits.canRedo} onClick={redo} aria-label="Redo" title={`Redo (${mod}⇧Z)`}>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="m15 14 5-5-5-5" />
+            <path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />
+          </svg>
         </button>
         <button
           className={compare ? 'active' : undefined}
@@ -349,9 +353,6 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
           {tool === 'crop' && (
             <Section title="Crop & Rotate" onReset={isDefaultGroup('geometry') ? undefined : () => resetGroup('geometry')}>
               <div className="crop-tools">
-                <button className={cropping ? 'primary' : undefined} onClick={toggleCrop} title="Crop (C) · Enter or Esc to finish">
-                  {cropping ? 'Done' : 'Crop'}
-                </button>
                 <select
                   value={aspectLabel}
                   onChange={(e) => setAspect(ASPECTS.find((a) => a.label === e.target.value)?.value ?? null)}
@@ -399,17 +400,33 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
                 onCommit={() => commit()}
                 onReset={() => commit({ ...params, geometry: { ...geo, straighten: 0 } })}
               />
+              {(['vertical', 'horizontal'] as const).map((axis) => (
+                <Slider
+                  key={axis}
+                  label={axis === 'vertical' ? 'Vertical' : 'Horizontal'}
+                  value={geo[axis]}
+                  min={-100}
+                  max={100}
+                  format={signed}
+                  onChange={(v) => set({ ...params, geometry: { ...geo, [axis]: v } })}
+                  onCommit={() => commit()}
+                  onReset={() => commit({ ...params, geometry: { ...geo, [axis]: 0 } })}
+                />
+              ))}
             </Section>
           )}
 
           {tool === 'edit' && (
             <>
-              <Section title="White Balance" onReset={isDefaultGroup('whiteBalance') ? undefined : () => resetGroup('whiteBalance')}>
-                {slider('whiteBalance', 'temperature', 'Temperature', { min: -100, max: 100, format: signed, track: 'temp' })}
-                {slider('whiteBalance', 'tint', 'Tint', { min: -100, max: 100, format: signed, track: 'tint' })}
-              </Section>
-
-              <Section title="Tone" onReset={isDefaultGroup('tone') ? undefined : () => resetGroup('tone')}>
+              {/* Grouped like Lightroom's Edit panel: Light, Color, Effects (Detail and Optics later); geometry is in the Crop tool */}
+              <Section
+                title="Light"
+                onReset={
+                  isDefaultGroup('tone') && isDefaultGroup('light')
+                    ? undefined
+                    : () => commit({ ...params, tone: defaultParams().tone, light: defaultParams().light }, 'Reset Light')
+                }
+              >
                 {slider('tone', 'exposure', 'Exposure', {
                   min: -5,
                   max: 5,
@@ -417,52 +434,78 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
                   format: (v) => `${v > 0 ? '+' : ''}${v.toFixed(2)} EV`
                 })}
                 {slider('tone', 'contrast', 'Contrast', { min: -100, max: 100, format: signed })}
+                {slider('light', 'highlights', 'Highlights', { min: -100, max: 100, format: signed })}
+                {slider('light', 'shadows', 'Shadows', { min: -100, max: 100, format: signed })}
+                {slider('light', 'whites', 'Whites', { min: -100, max: 100, format: signed })}
+                {slider('light', 'blacks', 'Blacks', { min: -100, max: 100, format: signed })}
                 {slider('tone', 'brightness', 'Brightness', { min: -100, max: 100, format: signed })}
+                <SubSection title="Curve" onReset={isDefaultGroup('curves') ? undefined : () => resetGroup('curves')}>
+                  <CurveEditor
+                    curves={params.curves}
+                    histogram={histogram}
+                    onChange={(curves) => set({ ...params, curves })}
+                    onCommit={(curves) => commit(curves ? { ...params, curves } : undefined)}
+                  />
+                </SubSection>
               </Section>
 
-              <Section title="Curves" onReset={isDefaultGroup('curves') ? undefined : () => resetGroup('curves')}>
-                <CurveEditor
-                  curves={params.curves}
-                  histogram={histogram}
-                  onChange={(curves) => set({ ...params, curves })}
-                  onCommit={(curves) => commit(curves ? { ...params, curves } : undefined)}
-                />
-              </Section>
-
-              <Section title="Color" onReset={isDefaultGroup('color') ? undefined : () => resetGroup('color')}>
+              <Section
+                title="Color"
+                onReset={
+                  isDefaultGroup('whiteBalance') && isDefaultGroup('color')
+                    ? undefined
+                    : () => commit({ ...params, whiteBalance: defaultParams().whiteBalance, color: defaultParams().color }, 'Reset Color')
+                }
+              >
+                <div className="sub-label">White Balance</div>
+                {slider('whiteBalance', 'temperature', 'Temperature', { min: -100, max: 100, format: signed, track: 'temp' })}
+                {slider('whiteBalance', 'tint', 'Tint', { min: -100, max: 100, format: signed, track: 'tint' })}
                 {slider('color', 'vibrance', 'Vibrance', { min: -100, max: 100, format: signed })}
                 {slider('color', 'saturation', 'Saturation', { min: -100, max: 100, format: signed })}
+                <SubSection title="Color Mixer" onReset={isDefaultGroup('colorMixer') ? undefined : () => resetGroup('colorMixer')}>
+                  <ColorMixer
+                    mixer={params.colorMixer}
+                    onChange={(colorMixer) => set({ ...params, colorMixer })}
+                    onCommit={(colorMixer) => commit(colorMixer ? { ...params, colorMixer } : undefined)}
+                  />
+                </SubSection>
+                <SubSection title="Color Grading" onReset={isDefaultGroup('colorBalance') ? undefined : () => resetGroup('colorBalance')}>
+                  <ColorGrading
+                    grading={params.colorBalance}
+                    onChange={(colorBalance) => set({ ...params, colorBalance })}
+                    onCommit={(colorBalance) => commit(colorBalance ? { ...params, colorBalance } : undefined)}
+                  />
+                </SubSection>
               </Section>
 
-              <Section title="Color Balance" onReset={isDefaultGroup('colorBalance') ? undefined : () => resetGroup('colorBalance')}>
-                {(['shadows', 'midtones', 'highlights'] as const).map((range) => {
-                  const w = params.colorBalance[range]
+              <Section title="Effects" onReset={isDefaultGroup('effects') ? undefined : () => resetGroup('effects')}>
+                {(['grain', 'vignette'] as const).map((kind) => {
+                  const fx = params.effects[kind] as Record<string, number>
+                  const def = defaultEffects()[kind] as Record<string, number>
+                  const rows: [string, string, number, number][] =
+                    kind === 'grain'
+                      ? [['amount', 'Amount', 0, 100], ['size', 'Size', 0, 100], ['roughness', 'Roughness', 0, 100]]
+                      : [['amount', 'Amount', -100, 100], ['midpoint', 'Midpoint', 0, 100], ['feather', 'Feather', 0, 100], ['roundness', 'Roundness', -100, 100]]
+                  const withValue = (key: string, v: number): EditParams => ({
+                    ...params,
+                    effects: { ...params.effects, [kind]: { ...params.effects[kind], [key]: v } }
+                  })
                   return (
-                    <div className="wheel" key={range}>
-                      <div className="wheel-head">
-                        <span className="swatch" style={{ background: w.amount ? `hsl(${w.hue} 80% 55%)` : 'transparent' }} />
-                        {range[0].toUpperCase() + range.slice(1)}
-                      </div>
-                      <Slider
-                        label="Hue"
-                        value={w.hue}
-                        min={0}
-                        max={360}
-                        format={(v) => `${Math.round(v)}°`}
-                        track="hue"
-                        onChange={(v) => changeWheel(range, 'hue', v)}
-                        onCommit={() => commit()}
-                        onReset={() => commit({ ...params, colorBalance: { ...params.colorBalance, [range]: { ...w, hue: 0 } } })}
-                      />
-                      <Slider
-                        label="Amount"
-                        value={w.amount}
-                        min={0}
-                        max={100}
-                        onChange={(v) => changeWheel(range, 'amount', v)}
-                        onCommit={() => commit()}
-                        onReset={() => commit({ ...params, colorBalance: { ...params.colorBalance, [range]: { ...w, amount: 0 } } })}
-                      />
+                    <div className="effect-group" key={kind}>
+                      <div className="wheel-head">{kind === 'grain' ? 'Grain' : 'Vignette'}</div>
+                      {rows.map(([key, name, min, max]) => (
+                        <Slider
+                          key={key}
+                          label={name}
+                          value={fx[key]}
+                          min={min}
+                          max={max}
+                          format={min < 0 ? signed : undefined}
+                          onChange={(v) => set(withValue(key, v))}
+                          onCommit={() => commit()}
+                          onReset={() => commit(withValue(key, def[key]))}
+                        />
+                      ))}
                     </div>
                   )
                 })}
@@ -678,6 +721,49 @@ function Section({
   )
 }
 
+/** A collapsible group inside a section (like Curve, Color Mixer and Color Grading in Lightroom) */
+function SubSection({
+  title,
+  onReset,
+  children
+}: {
+  title: string
+  onReset?: () => void
+  children: React.ReactNode
+}): React.JSX.Element {
+  const id = `sub:${title}`
+  const [open, setOpen] = useState(() => !closedSections().has(id))
+  const toggle = (): void => {
+    const closed = closedSections()
+    if (open) closed.add(id)
+    else closed.delete(id)
+    try {
+      localStorage.setItem(SECTIONS_KEY, JSON.stringify([...closed]))
+    } catch {
+      // Storage is a convenience; the toggle still works without it
+    }
+    setOpen(!open)
+  }
+  return (
+    <div className={open ? 'sub-section' : 'sub-section closed'}>
+      <div className="sub-section-head">
+        <button className="sub-toggle" onClick={toggle} aria-expanded={open}>
+          <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
+            <path d="M2.5 4.5 6 8l3.5-3.5" />
+          </svg>
+          {title}
+        </button>
+        {onReset && (
+          <button className="link small" onClick={onReset}>
+            Reset
+          </button>
+        )}
+      </div>
+      {open && <div className="sub-section-body">{children}</div>}
+    </div>
+  )
+}
+
 const SECTIONS_KEY = 'darkroom.editor.closedSections'
 const FLOATING_KEY = 'darkroom.editor.floatingSections'
 
@@ -705,50 +791,6 @@ function floatingSections(): Record<string, FloatPos> {
   } catch {
     return {}
   }
-}
-
-interface SliderProps {
-  label: string
-  value: number
-  min: number
-  max: number
-  step?: number
-  format?(v: number): string
-  /** Background of the track: 'temp', 'tint' or 'hue' */
-  track?: string
-  onChange(v: number): void
-  onCommit(): void
-  onReset(): void
-}
-
-function Slider({ label, value, min, max, step = 1, format, track, onChange, onCommit, onReset }: SliderProps): React.JSX.Element {
-  // The fill runs from zero (or the nearest end) to the value, as fractions of the track
-  const at = (v: number): number => (Math.min(max, Math.max(min, v)) - min) / (max - min)
-  const zero = at(0)
-  const pos = at(value)
-  const lo = Math.min(zero, pos)
-  // -1 pushes the fill past the thumb inset, so a 0–100 slider fills from the very left edge
-  const fill = { '--lo': lo === 0 ? -1 : lo, '--hi': Math.max(zero, pos) } as React.CSSProperties
-  return (
-    <label className="slider" onDoubleClick={onReset}>
-      <span className="slider-row">
-        <span>{label}</span>
-        <span className="slider-value">{format ? format(value) : Math.round(value)}</span>
-      </span>
-      <input
-        type="range"
-        className={track ? `track-${track}` : undefined}
-        style={track ? undefined : fill}
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-        onPointerUp={onCommit}
-        onKeyUp={onCommit}
-      />
-    </label>
-  )
 }
 
 /** A small JPEG of what the canvas shows now, for a snapshot row. */

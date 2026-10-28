@@ -58,27 +58,33 @@ Estimate: 1–2 weeks.
 - [x] Before / after compare (hold **\\** or the **Before** button)
 - [x] Edited badge in the grid; sidecars move together with their photos
 - [x] Thumbnails and the viewer show the edited result: a hidden render-worker window runs the same GPU pipeline; results are cached by a hash of the edits (`src/main/edited.ts`, `src/main/renderWorker.ts`)
-- [x] Crop (free / original / 1:1 / 5:4 / 4:3 / 3:2 / 16:9, portrait swap), rotate 90°, straighten ±45° (auto-zoom, no empty corners), flip — **C** opens the crop tool
+- [x] Crop (free / original / 1:1 / 5:4 / 4:3 / 3:2 / 16:9, portrait swap), rotate 90°, straighten ±45°, Vertical / Horizontal perspective (keystone, like Apple Photos; 3D tilt of the photo plane, ±25° at ±100) — one warp matrix in the output pass with auto-zoom, so no empty corners show, flip — **C** opens the crop tool
 - [x] Export (**⌘E** in the viewer or editor): full-resolution GPU render, JPEG or 16-bit TIFF with an sRGB profile, optional long-edge size, to `Exports/` next to the photo or a chosen folder; never overwrites
 - [x] Tool rail at the right edge, like Lightroom's tool strip: **Edit** (E), **Crop & Rotate** (C), **History** (⇧V); a dot shows the tools that have changes
-- [ ] **Light: Highlights, Shadows, Whites, Blacks** (high priority)
-  - [ ] Four sliders, −100 … +100, in the Tone section after Contrast
-  - [ ] Global for now: smooth luminance weights per range (no blur), in the `tone` pass after exposure / contrast; Whites / Blacks move the end points, Highlights / Shadows bend the upper / lower range
-  - [ ] Scale all channels by the same factor, so hues do not shift (as contrast does now)
+- [x] **Light: Highlights, Shadows, Whites, Blacks** (high priority) — read [light-sliders.md](light-sliders.md) first (global vs edge-aware, what Lightroom does, implementation notes)
+  - [x] Four sliders, −100 … +100, in the Tone section after Contrast
+  - [x] Global for now: smooth luminance weights per range (no blur), in the `tone` pass after exposure / contrast; Whites / Blacks move the end points, Highlights / Shadows bend the upper / lower range
+  - [x] Scale all channels by the same factor, so hues do not shift (as contrast does now); tested monotonic with all four at ±100
   - [ ] Phase 4 replaces the Highlights / Shadows weights with the edge-aware filter; the sliders and sidecar values stay the same
-- [ ] **Color mixer (HSL)** (high priority)
-  - [ ] 8 color ranges: red, orange, yellow, green, aqua, blue, purple, magenta
-  - [ ] Hue, Saturation and Luminance per range, −100 … +100; tabs in a new Color Mixer section
-  - [ ] GPU: smooth hue weights (overlapping ranges, no hard edges), in the `color` pass; low-saturation pixels get less change, so greys stay grey
+- [x] **Color mixer (HSL)** (high priority)
+  - [x] 8 color ranges: red, orange, yellow, green, aqua, blue, purple, magenta
+  - [x] Hue, Saturation and Luminance per range, −100 … +100; tabs in a new Color Mixer section
+  - [x] GPU: smooth hue weights (overlapping ranges, no hard edges), in the `color` pass; low-saturation pixels get less change, so greys stay grey
   - [ ] Optional later: targeted adjustment (drag on the photo to change the color under the pointer)
-- [ ] **Grain and vignette** (high priority)
-  - [ ] Grain: Amount, Size, Roughness; luminance-weighted (strongest in midtones), fixed seed per photo, so the grain does not change between renders
-  - [ ] Grain scales with the output size, so a proxy, a thumbnail and a full-resolution export look the same
-  - [ ] Vignette: Amount (−100 … +100), Midpoint, Feather, Roundness; follows the crop (post-crop vignette), applied in linear light
-  - [ ] New Effects section in the Edit tool; new pass after `color`, before `output`
-- [ ] Sidecar: new groups `light`, `colorMixer`, `effects` (old sidecars load with defaults); history labels and Reset for each group
+- [x] **Grain and vignette** (high priority)
+  - [x] Grain: Amount, Size, Roughness; luminance-weighted (strongest in midtones), fixed seed per photo, so the grain does not change between renders
+  - [x] Grain scales with the output size, so a proxy, a thumbnail and a full-resolution export look the same
+  - [x] Vignette: Amount (−100 … +100), Midpoint, Feather, Roundness; follows the crop (post-crop vignette), applied in linear light
+  - [x] New Effects section in the Edit tool. Grain and vignette run in the `output` pass (not a new pass): the vignette must follow the crop, and the grain must be in output pixels; both need the output coordinates that only that pass has
+- [x] Sidecar: new groups `light`, `colorMixer`, `effects` (old sidecars load with defaults); history labels and Reset for each group
+- [x] **Less wordy color UI, like Lightroom** — see [color-ux.md](color-ux.md)
+  - [x] Color Mixer: a row of 8 color circles (dot = changed, double-click = reset) + 3 sliders (Hue, Saturation, Luminance) for the selected color, in place of the H / S / L tabs and 8 sliders; no sidecar or shader change (`ColorMixer.tsx`)
+  - [x] Color Grading: color wheels (handle angle = hue, distance = amount; outer ring = hue only), view switcher 3-Way / Shadows / Midtones / Highlights / Global; Shift / ⌘ / ⌥ modifiers, double-click reset, arrow keys; Hue / Saturation number sliders under a disclosure in the single views (`ColorGrading.tsx`)
+  - [x] Color Grading values: Luminance per wheel, Global wheel, Blending (50), Balance (0); old sidecars load with defaults. Shader: Balance = exponent on luminance, Blending < 50 narrows the range weights, > 50 mixes them toward 1; at 50 / 0 the weights are the same as before
+  - [ ] Later: ⌥-drag range preview, targeted adjustment on the photo, Point Color (eyedropper)
 - [ ] Copy EXIF (camera, lens, date) into exports
 - [ ] Viewer preview of edited photos at full resolution (now: editor-proxy size, 2560 px)
+- [x] Edit tab grouped like Lightroom's Edit panel: **Light** (+ Curve), **Color** (+ Color Mixer, Color Grading), **Effects**; Straighten / Vertical / Horizontal stay in the Crop tool only; Detail (sharpening, noise reduction) and Optics (lens profile) come with their tools
 - [ ] **Presets**
   - [ ] Save a preset from selected groups (white balance, tone, color, …)
   - [ ] Apply a preset (merge into the photo's edit JSON)
@@ -119,7 +125,7 @@ Estimate: about 1 week.
 
 Estimate: 3–6 weeks.
 
-- [ ] Shadows / highlights with an edge-aware filter (guided or bilateral) to prevent halos (upgrades the global phase 2 sliders)
+- [ ] Shadows / highlights with an edge-aware filter (guided or bilateral) to prevent halos (upgrades the global phase 2 sliders; see [light-sliders.md](light-sliders.md) for methods and rules)
 - [ ] **Film negative conversion** (like Negative Lab Pro). Estimate: 1–2 weeks. Best on RAW camera scans (needs phase 3 linear data).
   - [ ] Film type: color negative, B&W negative, slide (positive)
   - [ ] Film base: click the clear film border (or auto-detect it) to sample the orange mask; divide it out per channel

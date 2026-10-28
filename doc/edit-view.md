@@ -10,6 +10,7 @@ Context for styling the Darkroom edit view. The view works; this brief is about 
 | `src/renderer/src/styles.css` | All styles. Edit view rules are at the end, under `/* Edit view */` |
 | `src/renderer/src/components/CropOverlay.tsx` | Crop box over the canvas while the crop tool is open |
 | `src/renderer/src/components/ExportDialog.tsx` | Export dialog (editor and viewer) |
+| `src/renderer/src/components/ColorMixer.tsx` | Color Mixer section: Hue / Saturation / Luminance tabs, 8 colored sliders |
 | `src/renderer/src/components/CurveEditor.tsx` | Curves section: channel tabs + SVG curve graph |
 | `src/renderer/src/components/Viewer.tsx` | The **Edit** button (`button.primary` in the info panel) that opens the editor |
 | `src/renderer/src/components/Grid.tsx` | The edited badge (`.badge.edited`) on grid tiles |
@@ -27,7 +28,11 @@ Theme tokens are on `:root` in `styles.css`: `--bg`, `--panel`, `--tile`, `--lin
     │   ├── p.edit-msg            "Loading…" or an error
     │   └── span.compare-tag      shown while comparing
     └── aside.edit-panel      scrolls
-        ├── section.edit-section × 5   White Balance · Tone · Curves · Color · Color Balance
+        ├── section.edit-section  Edit tab, grouped like Lightroom's Edit panel:
+        │     Light (Exposure … Blacks, Brightness, ▸Curve) · Color (White Balance, Vibrance, Saturation, ▸Color Mixer, ▸Color Grading)
+        │     · Effects (Grain, Vignette). Detail and Optics come later. Straighten / Vertical / Horizontal are only in the Crop tool.
+        │     ▸ = .sub-section: .sub-section-head (button.sub-toggle + optional Reset link), .sub-section-body;
+        │       .sub-section.closed when collapsed (kept in localStorage); .sub-label = a plain sub-heading (White Balance)
         │   ├── .edit-section-head     h3 + optional "Reset" (button.link.small)
         │   └── label.slider …
         │       ├── .slider-row        label text + value (span.muted)
@@ -35,6 +40,8 @@ Theme tokens are on `:root` in `styles.css`: `--bg`, `--panel`, `--tile`, `--lin
         │   Curves has .curve-editor:
         │     .curve-tabs → button.curve-tab (.active, --channel color, span.curve-dot when changed) + "Reset R" link
         │     svg.curve-graph → g.curve-histogram (path.hist-r / .hist-g / .hist-b), .curve-grid, .curve-diagonal, path.curve-line (.other = other channels), circle.curve-point
+        │   Color Mixer has .color-mixer: .mixer-tabs → button.mixer-tab (.active, span.mixer-dot when changed), then 8 label.slider with input.track-mix (inline gradient)
+        │   Effects has 2 × .effect-group (Grain, Vignette), each a .wheel-head and sliders
         │   Color Balance has 3 × .wheel (.wheel-head with .swatch, then Hue + Amount sliders)
         └── p.hint
 ```
