@@ -6,8 +6,9 @@ const DELAY_MS = 350
 const GAP = 6
 const EDGE = 8
 
-/** The name to show for `el`, or null when it should get no tooltip */
+/** The name to show for `el`, or null when it should get no tooltip (`data-no-tip` turns it off) */
 function textOf(el: HTMLElement): string | null {
+  if (el.hasAttribute('data-no-tip')) return null
   // Move `title` to `data-tip`, so the slow native tooltip does not show as well
   if (el.title) {
     el.dataset.tip = el.title

@@ -280,7 +280,8 @@ function Wheel({ value, size, label, onChange, onCommit, onReset }: WheelProps):
       aria-valuemax={100}
       aria-valuenow={value.amount}
       aria-valuetext={`Hue ${value.hue}°, saturation ${value.amount}`}
-      title={`${label} · drag the ring for hue only · Shift keeps hue, ⌘ keeps saturation, ⌥ fine · double-click to reset`}
+      // No hover text on the wheels: it covers the wheel while you aim
+      data-no-tip
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
