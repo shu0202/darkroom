@@ -90,8 +90,8 @@ Estimate: 1–2 weeks.
   - [x] Editor bar: Back, Undo and Redo are frameless arrow icons; Before, Export… and Reset all are text buttons
   - [x] Hover tooltips for every icon (shared `tooltip.ts`, 0.35 s, shows the shortcut, e.g. `Undo (⌘Z)`); `data-no-tip` turns it off (color grading wheels)
 - [x] Thumbnail cache moved to `PhotoCache/` in the user-data folder (`cache/` was the same folder as Chromium's `Cache/` on case-insensitive disks)
-- [ ] Copy EXIF (camera, lens, date) into exports
-- [ ] Viewer preview of edited photos at full resolution (now: editor-proxy size, 2560 px)
+- [x] Copy EXIF into exports (**Include camera data** in the export dialog, on by default): make, model, lens, artist, copyright, date taken, shutter, aperture, ISO, focal length, exposure bias; Software = Darkroom; orientation normal; location (GPS) never copied. JPEG via sharp; 16-bit TIFF via `addTiffMeta` (libvips writes no EXIF into TIFF), which appends a new IFD0 + EXIF IFD and leaves the pixels untouched (`src/main/photoMeta.ts`)
+- [x] Viewer preview of edited photos at full resolution (render worker, from the full-size source, cached by the edit hash); thumbnails keep the faster 2560 px render
 - [x] Edit tab grouped like Lightroom's Edit panel: **Light** (+ Curve), **Color** (+ Color Mixer, Color Grading), **Effects**; Straighten / Vertical / Horizontal stay in the Crop tool only; Detail (sharpening, noise reduction) and Optics (lens profile) come with their tools
 - [ ] **Presets**
   - [ ] Save a preset from selected groups (white balance, tone, color, …)

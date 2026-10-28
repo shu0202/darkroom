@@ -18,7 +18,7 @@ const SIZES: { label: string; value: number | null }[] = [
 ]
 
 const OPTIONS_KEY = 'darkroom.export.options'
-const DEFAULTS: ExportOptions = { format: 'jpeg', quality: 90, longEdge: null, folder: null }
+const DEFAULTS: ExportOptions = { format: 'jpeg', quality: 90, longEdge: null, folder: null, metadata: true }
 
 function savedOptions(): ExportOptions {
   try {
@@ -152,6 +152,11 @@ export default function ExportDialog({ file, onClose, beforeExport }: Props): Re
                 )}
                 <button onClick={() => void choose()}>Choose…</button>
               </div>
+              <label className="export-row export-check" title="Camera, lens, date and exposure settings. The location is never copied.">
+                <span>Info</span>
+                <input type="checkbox" checked={opts.metadata} onChange={(e) => setOpts({ ...opts, metadata: e.target.checked })} />
+                <span className="export-check-label">Include camera data (EXIF)</span>
+              </label>
             </fieldset>
 
             {state.step === 'running' && (

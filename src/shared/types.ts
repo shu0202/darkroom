@@ -96,6 +96,8 @@ export interface ExportOptions {
   longEdge: number | null
   /** Folder to write to, or null for an "Exports" folder next to the photo */
   folder: string | null
+  /** Copy the camera data (EXIF: camera, lens, date, exposure; never the location) */
+  metadata: boolean
 }
 
 export interface ExportProgress {

@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'electron'
 import { allowRoot, assertAllowed } from './access'
 import { extOf, kindOf } from './formats'
-import { getEditedPreview, getEditedThumb } from './edited'
+import { getEditedFull, getEditedThumb } from './edited'
 import { allowExportFolder, exportPhoto, wasExported } from './export'
 import { getFullSource, getMeta, getPreview, getProxy, getThumb } from './images'
 import { allLabels, setLabels } from './labels'
@@ -159,7 +159,7 @@ function registerPhotoProtocol(): void {
       if (url.hostname === 'thumb')
         target = (original ? null : await edited(() => getEditedThumb(file, kind))) ?? (await getThumb(file, kind))
       else if (url.hostname === 'preview')
-        target = (await edited(() => getEditedPreview(file, kind))) ?? (await getPreview(file, kind)) ?? file
+        target = (await edited(() => getEditedFull(file, kind))) ?? (await getPreview(file, kind)) ?? file
       else if (url.hostname === 'proxy') target = await getProxy(file, kind)
       else if (url.hostname === 'full') target = await getFullSource(file, kind)
       else return new Response('Not found', { status: 404 })

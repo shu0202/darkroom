@@ -3,7 +3,7 @@ import fs from 'node:fs/promises'
 import sharp from 'sharp'
 import { isDefault, RENDER_VERSION, type EditParams } from '../shared/edits'
 import type { MediaKind } from '../shared/types'
-import { cached, getProxy, THUMB_EDGE } from './images'
+import { cached, getFullSource, getProxy, THUMB_EDGE } from './images'
 import { renderPreview } from './renderWorker'
 import { loadEdit } from './sidecar'
 
@@ -38,6 +38,20 @@ export async function getEditedPreview(file: string, kind: MediaKind): Promise<s
   await getProxy(file, kind)
   const url = await proxyUrl(file)
   return cached(file, `edited:${edit.key}`, () => renderPreview(url, edit.params))
+}
+
+/**
+ * The edited photo at full size, for the viewer (so zoom to 100 % shows every pixel), or null when
+ * the photo has no edits. Thumbnails keep using the faster proxy-size render.
+ */
+export async function getEditedFull(file: string, kind: MediaKind): Promise<string | null> {
+  const edit = await editOf(file)
+  if (!edit) return null
+  // As above: make the source before the job that loads it
+  await getFullSource(file, kind)
+  const { mtimeMs } = await fs.stat(file)
+  const url = `photo://full/?p=${encodeURIComponent(file)}&v=${Math.round(mtimeMs)}`
+  return cached(file, `edited-full:${edit.key}`, () => renderPreview(url, edit.params))
 }
 
 /** Thumbnail of the edited photo, or null when the photo has no edits. */

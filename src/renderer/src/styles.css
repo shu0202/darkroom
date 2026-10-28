@@ -1438,3 +1438,10 @@ input[type='range']:focus-visible::-webkit-slider-thumb {
 .edit-stage.targeting .edit-canvas {
   cursor: ns-resize;
 }
+.export-check input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.export-check .export-check-label {
+  flex: 1;
+}

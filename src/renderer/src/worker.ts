@@ -58,7 +58,7 @@ export function startRenderWorker(): void {
       )
       .finally(() => {
         // A full-size render holds a lot of GPU memory; start clean after it
-        if (job.kind === 'export') {
+        if (job.kind === 'export' || job.url.startsWith('photo://full/')) {
           pipeline.dispose()
           // dispose() loses the canvas's WebGL context for good, so the next pipeline needs a new canvas
           canvas = document.createElement('canvas')

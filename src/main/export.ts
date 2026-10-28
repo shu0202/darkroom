@@ -7,9 +7,11 @@ import { assertAllowed, rootFor } from './access'
 import { extOf, kindOf } from './formats'
 import { getFullSource } from './images'
 import { renderExport } from './renderWorker'
+import { addTiffMeta, readPhotoMeta, sharpExif } from './photoMeta'
 import { loadEdit } from './sidecar'
 
 export const EXPORTS_FOLDER = 'Exports'
+const SOFTWARE = 'Darkroom'
 
 // Folders the user picked for exports in a dialog; exports may also go anywhere below an opened folder
 const pickedFolders = new Set<string>()
@@ -39,7 +41,8 @@ function readOptions(raw: unknown): ExportOptions {
     format: o.format === 'tiff16' ? 'tiff16' : 'jpeg',
     quality,
     longEdge,
-    folder: typeof o.folder === 'string' ? o.folder : null
+    folder: typeof o.folder === 'string' ? o.folder : null,
+    metadata: o.metadata !== false
   }
 }
 
@@ -94,10 +97,15 @@ export async function exportPhoto(photo: unknown, rawOptions: unknown, progress:
   if (depth === 16) img = img.pipelineColourspace('rgb16')
   if (opts.longEdge) img = img.resize(opts.longEdge, opts.longEdge, { fit: 'inside', withoutEnlargement: true })
   img = img.withIccProfile('srgb')
-  const data =
-    depth === 16
-      ? await img.toColourspace('rgb16').tiff({ compression: 'lzw' }).toBuffer()
-      : await img.jpeg({ quality: opts.quality, chromaSubsampling: opts.quality >= 90 ? '4:4:4' : '4:2:0', mozjpeg: true }).toBuffer()
+  const meta = opts.metadata ? await readPhotoMeta(file) : null
+  let data: Buffer
+  if (depth === 16) {
+    data = await img.toColourspace('rgb16').tiff({ compression: 'lzw' }).toBuffer()
+    if (meta) data = addTiffMeta(data, meta, SOFTWARE)
+  } else {
+    if (meta) img = img.withExif(sharpExif(meta, SOFTWARE))
+    data = await img.jpeg({ quality: opts.quality, chromaSubsampling: opts.quality >= 90 ? '4:4:4' : '4:2:0', mozjpeg: true }).toBuffer()
+  }
   progress(0.95)
 
   await fs.mkdir(dir, { recursive: true })
