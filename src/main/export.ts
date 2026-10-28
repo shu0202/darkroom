@@ -7,11 +7,14 @@ import { assertAllowed, rootFor } from './access'
 import { extOf, kindOf } from './formats'
 import { getFullSource } from './images'
 import { renderExport } from './renderWorker'
+import { jpegToPdf } from './pdf'
 import { addTiffMeta, readPhotoMeta, sharpExif } from './photoMeta'
 import { loadEdit } from './sidecar'
 
 export const EXPORTS_FOLDER = 'Exports'
 const SOFTWARE = 'Darkroom'
+const FORMATS = ['jpeg', 'png', 'png16', 'tiff16', 'pdf'] as const
+const EXTENSIONS: Record<ExportOptions['format'], string> = { jpeg: 'jpg', png: 'png', png16: 'png', tiff16: 'tif', pdf: 'pdf' }
 
 // Folders the user picked for exports in a dialog; exports may also go anywhere below an opened folder
 const pickedFolders = new Set<string>()
@@ -38,7 +41,7 @@ function readOptions(raw: unknown): ExportOptions {
   const longEdge =
     typeof o.longEdge === 'number' && Number.isFinite(o.longEdge) && o.longEdge >= 64 ? Math.round(Math.min(65000, o.longEdge)) : null
   return {
-    format: o.format === 'tiff16' ? 'tiff16' : 'jpeg',
+    format: (FORMATS as readonly unknown[]).includes(o.format) ? (o.format as ExportOptions['format']) : 'jpeg',
     quality,
     longEdge,
     folder: typeof o.folder === 'string' ? o.folder : null,
@@ -79,7 +82,7 @@ export async function exportPhoto(photo: unknown, rawOptions: unknown, progress:
   const { mtimeMs } = await fs.stat(file)
   const url = `photo://full/?p=${encodeURIComponent(file)}&v=${Math.round(mtimeMs)}`
 
-  const depth = opts.format === 'tiff16' ? 16 : 8
+  const depth = opts.format === 'tiff16' || opts.format === 'png16' ? 16 : 8
   let pixels: Uint8Array | Uint16Array | null = null
   const onChunk = (c: RenderChunk): void => {
     pixels ??= depth === 16 ? new Uint16Array(c.width * c.height * 3) : new Uint8Array(c.width * c.height * 3)
@@ -98,18 +101,31 @@ export async function exportPhoto(photo: unknown, rawOptions: unknown, progress:
   if (opts.longEdge) img = img.resize(opts.longEdge, opts.longEdge, { fit: 'inside', withoutEnlargement: true })
   img = img.withIccProfile('srgb')
   const meta = opts.metadata ? await readPhotoMeta(file) : null
+  const jpegOptions = { quality: opts.quality, chromaSubsampling: opts.quality >= 90 ? '4:4:4' : '4:2:0', mozjpeg: true }
   let data: Buffer
-  if (depth === 16) {
+  if (opts.format === 'tiff16') {
     data = await img.toColourspace('rgb16').tiff({ compression: 'lzw' }).toBuffer()
+    // libvips writes no EXIF into TIFF files, so the tags are added afterwards
     if (meta) data = addTiffMeta(data, meta, SOFTWARE)
+  } else if (opts.format === 'png16') {
+    if (meta) img = img.withExif(sharpExif(meta, SOFTWARE))
+    data = await img.toColourspace('rgb16').png({ compressionLevel: 6 }).toBuffer()
+  } else if (opts.format === 'png') {
+    if (meta) img = img.withExif(sharpExif(meta, SOFTWARE))
+    data = await img.png({ compressionLevel: 6 }).toBuffer()
+  } else if (opts.format === 'pdf') {
+    // Baseline JPEG: every PDF reader decodes it
+    const { data: jpeg, info } = await img.jpeg({ ...jpegOptions, progressive: false }).toBuffer({ resolveWithObject: true })
+    const { icc } = await sharp(jpeg).metadata()
+    data = jpegToPdf(jpeg, info.width, info.height, icc ?? null, { title: path.parse(file).name, author: meta?.artist })
   } else {
     if (meta) img = img.withExif(sharpExif(meta, SOFTWARE))
-    data = await img.jpeg({ quality: opts.quality, chromaSubsampling: opts.quality >= 90 ? '4:4:4' : '4:2:0', mozjpeg: true }).toBuffer()
+    data = await img.jpeg(jpegOptions).toBuffer()
   }
   progress(0.95)
 
   await fs.mkdir(dir, { recursive: true })
-  const out = await writeNew(dir, path.parse(file).name, depth === 16 ? 'tif' : 'jpg', data)
+  const out = await writeNew(dir, path.parse(file).name, EXTENSIONS[opts.format], data)
   written.add(out)
   progress(1)
   return out

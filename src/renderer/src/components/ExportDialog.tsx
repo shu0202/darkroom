@@ -111,10 +111,13 @@ export default function ExportDialog({ file, onClose, beforeExport }: Props): Re
                 <span>Format</span>
                 <select value={opts.format} onChange={(e) => setOpts({ ...opts, format: e.target.value as ExportOptions['format'] })}>
                   <option value="jpeg">JPEG</option>
+                  <option value="png">PNG</option>
+                  <option value="png16">PNG, 16-bit</option>
                   <option value="tiff16">TIFF, 16-bit</option>
+                  <option value="pdf">PDF</option>
                 </select>
               </label>
-              {opts.format === 'jpeg' && (
+              {(opts.format === 'jpeg' || opts.format === 'pdf') && (
                 <label className="export-row">
                   <span>Quality</span>
                   <input
@@ -152,11 +155,15 @@ export default function ExportDialog({ file, onClose, beforeExport }: Props): Re
                 )}
                 <button onClick={() => void choose()}>Choose…</button>
               </div>
-              <label className="export-row export-check" title="Camera, lens, date and exposure settings. The location is never copied.">
-                <span>Info</span>
-                <input type="checkbox" checked={opts.metadata} onChange={(e) => setOpts({ ...opts, metadata: e.target.checked })} />
-                <span className="export-check-label">Include camera data (EXIF)</span>
-              </label>
+              {opts.format === 'pdf' ? (
+                <p className="muted small export-note">One page with the photo, sized for print at 300 ppi, with the sRGB profile.</p>
+              ) : (
+                <label className="export-row export-check" title="Camera, lens, date and exposure settings. The location is never copied.">
+                  <span>Info</span>
+                  <input type="checkbox" checked={opts.metadata} onChange={(e) => setOpts({ ...opts, metadata: e.target.checked })} />
+                  <span className="export-check-label">Include camera data (EXIF)</span>
+                </label>
+              )}
             </fieldset>
 
             {state.step === 'running' && (

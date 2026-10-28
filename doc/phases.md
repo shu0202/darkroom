@@ -59,7 +59,7 @@ Estimate: 1–2 weeks.
 - [x] Edited badge in the grid; sidecars move together with their photos
 - [x] Thumbnails and the viewer show the edited result: a hidden render-worker window runs the same GPU pipeline; results are cached by a hash of the edits (`src/main/edited.ts`, `src/main/renderWorker.ts`)
 - [x] Crop (free / original / 1:1 / 5:4 / 4:3 / 3:2 / 16:9, portrait swap), rotate 90°, straighten ±45°, Vertical / Horizontal perspective (keystone, like Apple Photos; 3D tilt of the photo plane, ±25° at ±100) — one warp matrix in the output pass with auto-zoom, so no empty corners show, flip — **C** opens the crop tool
-- [x] Export (**⌘E** in the viewer or editor): full-resolution GPU render, JPEG or 16-bit TIFF with an sRGB profile, optional long-edge size, to `Exports/` next to the photo or a chosen folder; never overwrites
+- [x] Export (**⌘E** in the viewer or editor): full-resolution GPU render, JPEG, PNG, 16-bit PNG, 16-bit TIFF or PDF (one page, JPEG inside, sRGB profile, page size at 300 ppi; `src/main/pdf.ts`) with an sRGB profile, optional long-edge size, to `Exports/` next to the photo or a chosen folder; never overwrites
 - [x] Tool rail at the right edge, like Lightroom's tool strip: **Edit** (E), **Crop & Rotate** (C), **History** (⇧V); a dot shows the tools that have changes
 - [x] **Light: Highlights, Shadows, Whites, Blacks** (high priority) — read [light-sliders.md](light-sliders.md) first (global vs edge-aware, what Lightroom does, implementation notes)
   - [x] Four sliders, −100 … +100, in the Light section after Contrast

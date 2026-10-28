@@ -1445,3 +1445,6 @@ input[type='range']:focus-visible::-webkit-slider-thumb {
 .export-check .export-check-label {
   flex: 1;
 }
+.export-note {
+  margin: 0 0 0 66px;
+}

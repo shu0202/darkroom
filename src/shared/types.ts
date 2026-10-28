@@ -89,8 +89,9 @@ export interface RenderResult {
 }
 
 export interface ExportOptions {
-  format: 'jpeg' | 'tiff16'
-  /** JPEG quality, 50–100 */
+  /** jpeg / png = 8 bits per channel; png16 / tiff16 = 16 bits; pdf = one page with a JPEG of the photo */
+  format: 'jpeg' | 'png' | 'png16' | 'tiff16' | 'pdf'
+  /** JPEG quality (also the JPEG inside a PDF), 50–100 */
   quality: number
   /** Long edge in pixels, or null for full size */
   longEdge: number | null
