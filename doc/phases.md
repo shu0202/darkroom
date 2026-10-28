@@ -141,7 +141,29 @@ Estimate: 3–6 weeks.
 - [ ] Each mask has its own set of adjustments
 - [ ] Lightroom `.xmp` / `.lrtemplate` preset import (approximate mapping)
 
-## Phase 5 — Denoise, AI masks and lens blur
+## Phase 5 — Calibration
+
+Tune the phase 3 and phase 4 tools against reference photos before new tools are added on top of them.
+
+- [ ] **Highlights / Shadows strength** (edge-aware filter)
+  - [ ] Tune the base-layer curve so that ±50 and ±100 give about the same overall brightness change as the phase 2 global version; only the kept texture is different
+  - [ ] Old sidecars: decide if strong Shadows / Highlights may look different, or add a `process` field and keep the global path for old files (see [light-sliders.md](light-sliders.md))
+- [ ] **Filter radius and halos**
+  - [ ] Radius as a fraction of the long edge (start at 1–3 %); compare proxy, thumbnail and full-resolution export side by side
+  - [ ] Tune the edge threshold (guided filter epsilon) on halo test photos: dark building or tree against bright sky, backlit portrait, window in a dark room
+- [ ] **Export cost**: measure GPU memory and render time at full resolution on a large file (for example 60 MP); render in tiles if necessary
+- [ ] **Render cache**: increase `RENDER_VERSION` in `src/main/edited.ts` after each change that alters the output without a change to the edit values, or the cached thumbnails and viewer previews stay old
+- [ ] **Film negative conversion**
+  - [ ] Tone profiles (neutral, Frontier-like, Noritsu-like, linear) against reference scans
+  - [ ] Auto black / white points: clipping default and analysis area (no frame border or sprocket holes)
+  - [ ] Starting values for each film stock label
+  - [ ] Check white balance, Color Grading, Color Mixer and Point Color ranges on converted negatives
+- [ ] **Masks**
+  - [ ] A fully-on mask gives the same result as the same global adjustment
+  - [ ] Brush and gradient feather scale with the long edge, so proxy and export look the same
+- [ ] **Lightroom preset import**: compare photos edited in both apps; adjust the scale per slider (exposure, Highlights / Shadows, HSL, grading)
+
+## Phase 6 — Denoise, AI masks and lens blur
 
 Estimate: open-ended. All AI tools share one `onnxruntime` setup (model download, cache, GPU / CPU choice).
 
