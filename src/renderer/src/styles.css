@@ -512,6 +512,13 @@ button.stock.selected {
   /* 16px icon + 11px padding + 2px border = the 29px of a text button */
   padding: 5.5px 8px;
   line-height: 0;
+  /* Plain arrows: no frame or fill; the transparent border keeps the 29px height */
+  background: none;
+  border-color: transparent;
+}
+.editor-bar button.bar-icon:hover:not(:disabled) {
+  border-color: transparent;
+  color: var(--accent);
 }
 .save-badge {
   font-size: 12px;
@@ -1316,4 +1323,86 @@ input[type='range']:focus-visible::-webkit-slider-thumb {
 }
 .sub-section-body {
   padding-top: 4px;
+}
+
+/* Hover tooltip (src/renderer/src/lib/tooltip.ts) */
+.tooltip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1000;
+  max-width: 280px;
+  padding: 4px 8px;
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: nowrap;
+  color: var(--text);
+  background: #2c2c2c;
+  border: 1px solid #3a3a3a;
+  border-radius: 5px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.1s;
+}
+.tooltip.show {
+  opacity: 1;
+}
+
+/* Color Mixer mode tabs and Point Color */
+.mixer-mode {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.mixer-mode-tab {
+  position: relative;
+  flex: 1;
+  padding: 3px 6px;
+  font-size: 11px;
+  color: var(--muted);
+  background: none;
+}
+.mixer-mode-tab.active {
+  color: var(--text);
+  border-color: var(--accent);
+}
+.point-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.point-pick {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+.point-pick.active {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.point-swatch {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+}
+.point-swatch.active {
+  border-color: var(--text);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.point-hint {
+  margin: 4px 0 2px;
+}
+.point-remove {
+  margin-top: 4px;
+}
+.edit-stage.picking,
+.edit-stage.picking .edit-canvas {
+  cursor: crosshair;
 }

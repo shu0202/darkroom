@@ -142,3 +142,21 @@ export function fitAspect(within: CropRect, aspect: number, fw: number, fh: numb
 
 const r4 = (v: number): number => Math.round(v * 10000) / 10000
 const round = (c: CropRect): CropRect => ({ x: r4(c.x), y: r4(c.y), w: r4(c.w), h: r4(c.h) })
+
+/**
+ * Where a point of the rendered result comes from in the source photo, the same mapping as the
+ * output shader. Both points are 0–1 with the origin top left. `fullFrame` = the crop tool view.
+ */
+export function outputToSource(srcW: number, srcH: number, g: Geometry, tx: number, ty: number, fullFrame = false): [number, number] {
+  const [fw, fh] = frameSize(srcW, srcH, g.rotate)
+  const c = fullFrame ? fullCrop() : g.crop
+  const m = warpMatrix(fw, fh, g)
+  const px = (c.x + tx * c.w - 0.5) * fw
+  const py = (c.y + ty * c.h - 0.5) * fh
+  const [u, v, w] = apply(m, px, py)
+  const o = [u / w / fw + 0.5, v / w / fh + 0.5]
+  if (g.flipH) o[0] = 1 - o[0]
+  if (g.flipV) o[1] = 1 - o[1]
+  const q = g.rotate
+  return (q === 0 ? o : q === 1 ? [o[1], 1 - o[0]] : q === 2 ? [1 - o[0], 1 - o[1]] : [1 - o[1], o[0]]) as [number, number]
+}

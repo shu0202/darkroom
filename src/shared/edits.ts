@@ -84,6 +84,20 @@ export interface MixAdjust {
   luminance: number
 }
 
+/** One color picked with the Point Color eyedropper */
+export interface PointColor {
+  /** The picked color, linear-light RGB 0–1, as it enters the color stage (after tone and curves) */
+  color: [number, number, number]
+  /** −100 … +100 */
+  hue: number
+  saturation: number
+  luminance: number
+  /** 0 … 100: how far from the picked color the change reaches */
+  range: number
+}
+
+export const MAX_POINT_COLORS = 8
+
 export interface Effects {
   grain: {
     /** 0 … 100 */
@@ -138,6 +152,7 @@ export interface EditParams {
   }
   colorBalance: ColorGrading
   colorMixer: Record<MixRange, MixAdjust>
+  pointColor: { points: PointColor[] }
   effects: Effects
 }
 
@@ -196,6 +211,7 @@ export const defaultParams = (): EditParams => ({
   colorBalance: defaultGrading(),
   light: { highlights: 0, shadows: 0, whites: 0, blacks: 0 },
   colorMixer: mixer(),
+  pointColor: { points: [] },
   effects: defaultEffects()
 })
 
@@ -296,6 +312,21 @@ export function normalizeParams(raw: unknown): EditParams {
         return [r, { hue: clamp(m.hue, -100, 100, 0), saturation: clamp(m.saturation, -100, 100, 0), luminance: clamp(m.luminance, -100, 100, 0) }]
       })
     ) as Record<MixRange, MixAdjust>,
+    pointColor: {
+      points: (Array.isArray(obj(p.pointColor).points) ? (obj(p.pointColor).points as unknown[]) : [])
+        .slice(0, MAX_POINT_COLORS)
+        .map((raw) => {
+          const pc = obj(raw)
+          const rgb = Array.isArray(pc.color) ? pc.color : []
+          return {
+            color: [0, 1, 2].map((i) => round4(clamp(rgb[i], 0, 4, 0))) as [number, number, number],
+            hue: clamp(pc.hue, -100, 100, 0),
+            saturation: clamp(pc.saturation, -100, 100, 0),
+            luminance: clamp(pc.luminance, -100, 100, 0),
+            range: clamp(pc.range, 0, 100, 50)
+          }
+        })
+    },
     effects: {
       grain: {
         amount: clamp(grain.amount, 0, 100, 0),

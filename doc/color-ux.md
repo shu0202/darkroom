@@ -21,7 +21,7 @@ Other details:
 - **Targeted Adjustment Tool:** a small icon in the panel; drag up / down on the photo to change the range(s) under the pointer. Useful because a real color (skin, sky) often spans two ranges (red / orange, aqua / blue).
 - **Range preview:** Alt / Option-drag on a slider → the selected range stays in color, the rest of the photo turns grey, so you see which pixels the slider changes.
 - Double-click a color name (Classic) resets that color's sliders.
-- **Point Color** (a second tab): eyedropper picks one exact color in the photo; Hue / Saturation / Luminance shift plus Range / Variance controls. Later feature.
+- **Point Color** (a second tab): eyedropper picks one exact color in the photo; Hue / Saturation / Luminance shift plus Range / Variance controls. Done in Darkroom with one Range slider (no separate Variance).
 - Lightroom (cloud) and Lightroom mobile show the circle layout by default. The sources found document the Classic panel; check a current Lightroom build before you copy details.
 
 ## Lightroom Color Grading
@@ -70,7 +70,7 @@ Changes in 3-Way and the single views are the same values.
 - Drop the H / S / L tab bar and the 8-slider list: 8 rows → 3 rows plus one row of circles.
 - Remember the selected color per session (or in `localStorage`).
 - Double-click a circle → reset that color.
-- Later: ⌥-drag range preview (needs a shader flag), targeted adjustment on the photo, Point Color.
+- Later: ⌥-drag range preview (needs a shader flag), targeted adjustment on the photo. Point Color is done (`PointColor.tsx`, the Mixer | Point Color tabs).
 - No change to the sidecar `colorMixer` group or the shader.
 
 ### Color Grading — wheels

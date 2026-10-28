@@ -6,6 +6,7 @@ import './styles.css'
 if (location.hash === '#render-worker') {
   void import('./worker').then((m) => m.startRenderWorker())
 } else {
+  void import('./lib/tooltip').then((m) => m.startTooltips())
   void import('./App').then(({ default: App }) =>
     createRoot(document.getElementById('root')!).render(
       <StrictMode>

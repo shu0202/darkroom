@@ -24,6 +24,7 @@ const NAMES: Record<EditGroup, { name: string; keys: Record<string, string> }> =
       magenta: 'Magenta Mix'
     }
   },
+  pointColor: { name: 'Point Color', keys: { points: 'Point Color' } },
   effects: { name: 'Effects', keys: { grain: 'Grain', vignette: 'Vignette' } },
   colorBalance: {
     name: 'Color Grading',

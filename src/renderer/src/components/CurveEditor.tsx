@@ -19,11 +19,11 @@ interface Props {
   onCommit(next?: Curves): void
 }
 
-const CHANNELS: { id: CurveChannel; label: string; color: string }[] = [
-  { id: 'rgb', label: 'RGB', color: '#e8e8e8' },
-  { id: 'red', label: 'R', color: '#ff5a5a' },
-  { id: 'green', label: 'G', color: '#4fd16b' },
-  { id: 'blue', label: 'B', color: '#4f9cff' }
+const CHANNELS: { id: CurveChannel; label: string; name: string; color: string }[] = [
+  { id: 'rgb', label: 'RGB', name: 'RGB curve (all channels)', color: '#e8e8e8' },
+  { id: 'red', label: 'R', name: 'Red curve', color: '#ff5a5a' },
+  { id: 'green', label: 'G', name: 'Green curve', color: '#4fd16b' },
+  { id: 'blue', label: 'B', name: 'Blue curve', color: '#4f9cff' }
 ]
 
 /** SVG units; the curve area is SIZE × SIZE */
@@ -127,6 +127,7 @@ export default function CurveEditor({ curves, histogram, onChange, onCommit }: P
             className={c.id === channel ? 'curve-tab active' : 'curve-tab'}
             style={{ '--channel': c.color } as React.CSSProperties}
             onClick={() => setChannel(c.id)}
+            title={c.name}
           >
             {c.label}
             {!isIdentity(curves[c.id]) && <span className="curve-dot" aria-label="changed" />}

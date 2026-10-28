@@ -5,12 +5,13 @@ import type { MediaEntry } from '../../../shared/types'
 import { originalThumbUrl, proxyUrl } from '../lib/format'
 import ColorGrading from './ColorGrading'
 import ColorMixer from './ColorMixer'
+import PointColor from './PointColor'
 import CropOverlay from './CropOverlay'
 import CurveEditor from './CurveEditor'
 import ExportDialog from './ExportDialog'
 import Slider from './Slider'
 import HistoryPanel, { type Snapshot } from './HistoryPanel'
-import { fitAspect, flipGeometry, frameSize, rotateGeometry } from '../lib/gl/geometry'
+import { fitAspect, flipGeometry, frameSize, outputToSource, rotateGeometry } from '../lib/gl/geometry'
 import { EditPipeline, type Histogram } from '../lib/gl/pipeline'
 import { setHistoryHandler } from '../lib/history'
 import { useEdits, type SaveStatus } from '../lib/useEdits'
@@ -84,6 +85,10 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
   const [ready, setReady] = useState(false)
   const [glError, setGlError] = useState<string | null>(null)
   const [compare, setCompare] = useState(false)
+  // Color Mixer tab, and the Point Color eyedropper
+  const [mixerTab, setMixerTab] = useState<'mixer' | 'point'>('mixer')
+  const [picking, setPicking] = useState(false)
+  const [pointIndex, setPointIndex] = useState(0)
   const [tool, setTool] = useState<Tool>('edit')
   const cropping = tool === 'crop'
   const [exporting, setExporting] = useState(false)
@@ -191,6 +196,11 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
     const onDown = (e: KeyboardEvent): void => {
       // The export dialog handles its own keys
       if (exporting) return
+      if (picking && e.key === 'Escape') {
+        e.stopPropagation()
+        setPicking(false)
+        return
+      }
       if ((e.key === 'e' || e.key === 'E') && (e.metaKey || e.ctrlKey)) {
         e.preventDefault()
         e.stopPropagation()
@@ -225,7 +235,7 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
       window.removeEventListener('keydown', onDown, true)
       window.removeEventListener('keyup', onUp, true)
     }
-  }, [close, cropping, toggleCrop, pickTool, exporting])
+  }, [close, cropping, toggleCrop, pickTool, exporting, picking])
 
   const change = <G extends 'whiteBalance' | 'tone' | 'light' | 'color'>(group: G, key: keyof EditParams[G], value: number): void =>
     set({ ...params, [group]: { ...params[group], [key]: value } })
@@ -269,13 +279,38 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
     return ASPECTS.find((x) => x.value && Math.abs(x.value - a) < 0.001)?.label ?? 'Free'
   })()
 
+  /** Point Color eyedropper: reads the photo under the pointer as it enters the color stage */
+  const pickColorAt = (clientX: number, clientY: number): void => {
+    const canvas = canvasRef.current
+    const pipeline = pipelineRef.current
+    if (!canvas || !pipeline) return
+    const r = canvas.getBoundingClientRect()
+    const tx = (clientX - r.left) / r.width
+    const ty = (clientY - r.top) / r.height
+    if (tx < 0 || tx > 1 || ty < 0 || ty > 1) return
+    const [u, v] = outputToSource(srcSize[0], srcSize[1], params.geometry, tx, ty, cropping)
+    const color = pipeline.sample(params, 'color', u, v, { fullFrame: cropping })
+    if (!color) return
+    const round4 = (n: number): number => Math.round(n * 10000) / 10000
+    const points = [
+      ...params.pointColor.points,
+      { color: color.map(round4) as [number, number, number], hue: 0, saturation: 0, luminance: 0, range: 50 }
+    ]
+    commit({ ...params, pointColor: { points } }, 'Add Point Color')
+    setPointIndex(points.length - 1)
+    setPicking(false)
+  }
+
   const isDefaultGroup = (g: keyof EditParams): boolean => JSON.stringify(params[g]) === JSON.stringify(defaultParams()[g])
 
   return (
     <div className="editor" ref={setRoot} role="dialog" aria-label={`Edit ${file.name}`}>
       <header className="editor-bar">
-        <button onClick={close} title="Back to the viewer (Esc)">
-          ← Back
+        <button className="bar-icon" onClick={close} aria-label="Back" title="Back to the viewer (Esc)">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M19 12H5" />
+            <path d="m11 6-6 6 6 6" />
+          </svg>
         </button>
         <h2 title={file.name}>{file.name}</h2>
         <SaveBadge status={edits.status} error={edits.error} />
@@ -314,7 +349,18 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
       </header>
 
       <div className="editor-body">
-        <div className={cropping ? 'edit-stage cropping' : 'edit-stage'} ref={holderRef} {...(ready && !cropping ? zoom.handlers : {})}>
+        <div
+          className={['edit-stage', cropping && 'cropping', picking && 'picking'].filter(Boolean).join(' ')}
+          ref={holderRef}
+          {...(ready && !cropping ? zoom.handlers : {})}
+          onPointerDownCapture={(e) => {
+            // With the eyedropper on, a click picks a color instead of panning
+            if (!picking || e.button !== 0) return
+            e.stopPropagation()
+            e.preventDefault()
+            pickColorAt(e.clientX, e.clientY)
+          }}
+        >
           {ready && cropping && (
             <CropOverlay
               canvas={canvasRef.current}
@@ -462,12 +508,50 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
                 {slider('whiteBalance', 'tint', 'Tint', { min: -100, max: 100, format: signed, track: 'tint' })}
                 {slider('color', 'vibrance', 'Vibrance', { min: -100, max: 100, format: signed })}
                 {slider('color', 'saturation', 'Saturation', { min: -100, max: 100, format: signed })}
-                <SubSection title="Color Mixer" onReset={isDefaultGroup('colorMixer') ? undefined : () => resetGroup('colorMixer')}>
-                  <ColorMixer
-                    mixer={params.colorMixer}
-                    onChange={(colorMixer) => set({ ...params, colorMixer })}
-                    onCommit={(colorMixer) => commit(colorMixer ? { ...params, colorMixer } : undefined)}
-                  />
+                <SubSection
+                  title="Color Mixer"
+                  onReset={
+                    isDefaultGroup('colorMixer') && isDefaultGroup('pointColor')
+                      ? undefined
+                      : () => commit({ ...params, colorMixer: defaultParams().colorMixer, pointColor: defaultParams().pointColor }, 'Reset Color Mixer')
+                  }
+                >
+                  <div className="mixer-mode" role="tablist" aria-label="Color Mixer mode">
+                    {(['mixer', 'point'] as const).map((m) => (
+                      <button
+                        key={m}
+                        role="tab"
+                        aria-selected={mixerTab === m}
+                        className={mixerTab === m ? 'mixer-mode-tab active' : 'mixer-mode-tab'}
+                        onClick={() => {
+                          setMixerTab(m)
+                          if (m === 'mixer') setPicking(false)
+                        }}
+                      >
+                        {m === 'mixer' ? 'Mixer' : 'Point Color'}
+                        {(m === 'mixer' ? !isDefaultGroup('colorMixer') : params.pointColor.points.length > 0) && (
+                          <span className="mixer-dot" aria-hidden />
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                  {mixerTab === 'mixer' ? (
+                    <ColorMixer
+                      mixer={params.colorMixer}
+                      onChange={(colorMixer) => set({ ...params, colorMixer })}
+                      onCommit={(colorMixer) => commit(colorMixer ? { ...params, colorMixer } : undefined)}
+                    />
+                  ) : (
+                    <PointColor
+                      points={params.pointColor.points}
+                      selected={Math.min(pointIndex, Math.max(0, params.pointColor.points.length - 1))}
+                      onSelect={setPointIndex}
+                      picking={picking}
+                      onPick={setPicking}
+                      onChange={(points) => set({ ...params, pointColor: { points } })}
+                      onCommit={(points, label) => commit(points ? { ...params, pointColor: { points } } : undefined, label)}
+                    />
+                  )}
                 </SubSection>
                 <SubSection title="Color Grading" onReset={isDefaultGroup('colorBalance') ? undefined : () => resetGroup('colorBalance')}>
                   <ColorGrading

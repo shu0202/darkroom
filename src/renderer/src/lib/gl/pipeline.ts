@@ -1,6 +1,6 @@
-import { defaultParams, MIX_RANGES, type ColorWheel, type EditParams } from '../../../../shared/edits'
+import { defaultParams, MAX_POINT_COLORS, MIX_RANGES, type ColorWheel, type EditParams } from '../../../../shared/edits'
 import { curvesLut, LUT_SIZE } from '../curves'
-import { hueOffset, toGl, whiteBalanceMatrix } from './color'
+import { hueOffset, pointRef, toGl, whiteBalanceMatrix } from './color'
 import { frameSize, outputSize, warpMatrix } from './geometry'
 
 /**
@@ -21,6 +21,7 @@ type Uniform =
   | { kind: '3f'; value: [number, number, number] }
   | { kind: '4f'; value: [number, number, number, number] }
   | { kind: '1fv'; value: number[] }
+  | { kind: '3fv'; value: number[] }
   | { kind: 'mat3'; value: Float32Array }
   /**
    * A 1D RGBA lookup table, uploaded as a texture. `key` identifies the content:
@@ -46,7 +47,16 @@ interface PassDef {
   uniforms(p: EditParams, ctx: RenderContext): Record<string, Uniform>
 }
 
+/** Read the photo's color as it enters `pass`, at a source point (0–1, origin top left) */
+export interface SampleRequest {
+  pass: string
+  u: number
+  v: number
+}
+
 export interface RenderOptions {
+  /** Also read a color as it enters a pass (for the Point Color eyedropper); see sample() */
+  sampleBefore?: SampleRequest
   /** Also return the histogram of the image as it leaves this pass */
   histogramAfter?: string
   /** Ignore the crop, so the crop tool can show the whole frame */
@@ -71,6 +81,18 @@ const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 `
 
 const f = (value: number): Uniform => ({ kind: '1f', value })
+
+/** Point Color uniforms; arrays are padded to their fixed shader size */
+function pointUniforms(p: EditParams): Record<string, Uniform> {
+  const pts = p.pointColor.points
+  const pad = (values: number[], per: number): number[] => [...values, ...new Array(MAX_POINT_COLORS * per - values.length).fill(0)]
+  return {
+    uPointCount: f(pts.length),
+    uPointRef: { kind: '3fv', value: pad(pts.flatMap((pt) => pointRef(pt.color)), 3) },
+    uPointShift: { kind: '3fv', value: pad(pts.flatMap((pt) => [pt.hue / 100, pt.saturation / 100, pt.luminance / 100]), 3) },
+    uPointRange: { kind: '1fv', value: pad(pts.map((pt) => pt.range / 100), 1) }
+  }
+}
 const v3 = (value: [number, number, number]): Uniform => ({ kind: '3f', value })
 
 /** Color balance offsets are added in a perceptual (gamma 2.2) space */
@@ -167,6 +189,10 @@ uniform float uSpread;  // 0 … 0.75: mixes all ranges into each other (Blendin
 uniform float uMixHue[8]; // color mixer, −1 … +1 per range
 uniform float uMixSat[8];
 uniform float uMixLum[8];
+uniform float uPointCount;    // Point Color: number of picked colors
+uniform vec3 uPointRef[8];    // hue (0–1), saturation, lightness of each picked color
+uniform vec3 uPointShift[8];  // hue, saturation, luminance shift, −1 … +1
+uniform float uPointRange[8]; // 0 … 1
 // Range centers in degrees: red, orange, yellow, green, aqua, blue, purple, magenta
 const float CENTERS[8] = float[8](0.0, 30.0, 60.0, 120.0, 180.0, 240.0, 270.0, 300.0);
 vec3 rgb2hsv(vec3 c) {
@@ -182,6 +208,27 @@ vec3 hsv2rgb(vec3 c) {
 }
 void main() {
   vec3 c = max(texture(uInput, vUv).rgb, 0.0);
+
+  // Point Color weights use the color as it enters this pass: the color the eyedropper picked.
+  // Distance to each picked color in hue, saturation and lightness, with a soft edge.
+  vec3 pointShift = vec3(0.0);
+  if (uPointCount > 0.0) {
+    vec3 hsv0 = rgb2hsv(pow(c, vec3(1.0 / 2.2)));
+    float l0 = clamp(pow(dot(c, LUMA), 1.0 / 2.2), 0.0, 1.0);
+    for (int k = 0; k < 8; k++) {
+      if (float(k) >= uPointCount) break;
+      vec3 ref = uPointRef[k];
+      float r = uPointRange[k];
+      float dh = abs(hsv0.x - ref.x);
+      dh = min(dh, 1.0 - dh) * 360.0;
+      // Hue only counts when both colors have one; greys match by saturation and lightness
+      float hueOn = smoothstep(0.04, 0.15, min(ref.y, hsv0.y));
+      vec3 dist = vec3(dh / mix(6.0, 60.0, r) * hueOn, (hsv0.y - ref.y) / mix(0.08, 0.5, r), (l0 - ref.z) / mix(0.08, 0.6, r));
+      pointShift += (1.0 - smoothstep(0.5, 1.0, length(dist))) * uPointShift[k];
+    }
+    pointShift = clamp(pointShift, -1.0, 1.0);
+  }
+
   float y = dot(c, LUMA);
   float hi = max(c.r, max(c.g, c.b));
   float lo = min(c.r, min(c.g, c.b));
@@ -222,6 +269,18 @@ void main() {
     e = pow(lin, vec3(1.0 / 2.2));
   }
 
+  // Point Color: the same kind of shift as the mixer, for the picked colors
+  if (pointShift != vec3(0.0)) {
+    vec3 hp = rgb2hsv(e);
+    float before = dot(pow(e, vec3(2.2)), LUMA);
+    hp.x = fract(hp.x + pointShift.x * 30.0 / 360.0);
+    hp.y = clamp(hp.y * (1.0 + pointShift.y), 0.0, 1.0);
+    vec3 lin = pow(hsv2rgb(hp), vec3(2.2));
+    float after = dot(lin, LUMA);
+    lin *= (after > 1e-6 ? before / after : 1.0) * exp2(pointShift.z * 1.2);
+    e = pow(lin, vec3(1.0 / 2.2));
+  }
+
   // Color grading. With Blending 50 and Balance 0 the weights are (1 − l)², 2l(1 − l), l²
   float l = clamp(pow(max(dot(pow(e, vec3(2.2)), LUMA), 0.0), 1.0 / 2.2), 0.0, 1.0);
   l = pow(l, uBalance);
@@ -244,7 +303,8 @@ void main() {
       uSpread: f(Math.max(0, p.colorBalance.blending / 100 - 0.5) * 2 * 0.75),
       uMixHue: { kind: '1fv', value: MIX_RANGES.map((r) => p.colorMixer[r].hue / 100) },
       uMixSat: { kind: '1fv', value: MIX_RANGES.map((r) => p.colorMixer[r].saturation / 100) },
-      uMixLum: { kind: '1fv', value: MIX_RANGES.map((r) => p.colorMixer[r].luminance / 100) }
+      uMixLum: { kind: '1fv', value: MIX_RANGES.map((r) => p.colorMixer[r].luminance / 100) },
+      ...pointUniforms(p)
     })
   },
   {
@@ -389,6 +449,7 @@ export class EditPipeline {
   private histogramProgram: Program | null = null
   private histogramTarget: (Target & { width: number; height: number }) | null = null
   private outputTarget: (Target & { width: number; height: number }) | null = null
+  private sampled: [number, number, number] | null = null
   private width = 0
   private height = 0
 
@@ -514,6 +575,36 @@ export class EditPipeline {
     return out
   }
 
+  /**
+   * Linear-light color of the photo as it enters `pass`, averaged over 5 × 5 pixels around the
+   * source point (u, v). Renders the photo once (the canvas shows `params` afterwards).
+   */
+  sample(params: EditParams, pass: string, u: number, v: number, opts: RenderOptions = {}): [number, number, number] | null {
+    this.sampled = null
+    this.render(params, { ...opts, sampleBefore: { pass, u, v } })
+    return this.sampled
+  }
+
+  private readAround(fbo: WebGLFramebuffer, u: number, v: number): [number, number, number] {
+    const { gl } = this
+    const N = 5
+    const x = Math.min(this.width - N, Math.max(0, Math.round(u * this.width) - 2))
+    // Textures have the origin at the bottom
+    const y = Math.min(this.height - N, Math.max(0, Math.round((1 - v) * this.height) - 2))
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
+    const sum = [0, 0, 0]
+    if (this.floatTargets) {
+      const px = new Float32Array(N * N * 4)
+      gl.readPixels(x, y, N, N, gl.RGBA, gl.FLOAT, px)
+      for (let i = 0; i < px.length; i += 4) for (let c = 0; c < 3; c++) sum[c] += px[i + c]
+    } else {
+      const px = new Uint8Array(N * N * 4)
+      gl.readPixels(x, y, N, N, gl.RGBA, gl.UNSIGNED_BYTE, px)
+      for (let i = 0; i < px.length; i += 4) for (let c = 0; c < 3; c++) sum[c] += px[i + c] / 255
+    }
+    return sum.map((s) => s / (N * N)) as [number, number, number]
+  }
+
   /** Largest texture side this GPU supports */
   get maxTextureSize(): number {
     return this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) as number
@@ -528,6 +619,9 @@ export class EditPipeline {
 
     let input = this.source!
     this.programs.forEach((p, i) => {
+      if (opts.sampleBefore?.pass === p.def.name && i > 0) {
+        this.sampled = this.readAround(this.targets[(i - 1) % 2].fbo, opts.sampleBefore.u, opts.sampleBefore.v)
+      }
       const last = i === this.programs.length - 1
       const target = last ? null : this.targets[i % 2]
       gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.fbo : output)
@@ -544,6 +638,7 @@ export class EditPipeline {
         else if (u.kind === '3f') gl.uniform3f(loc, ...u.value)
         else if (u.kind === '4f') gl.uniform4f(loc, ...u.value)
         else if (u.kind === '1fv') gl.uniform1fv(loc, u.value)
+        else if (u.kind === '3fv') gl.uniform3fv(loc, u.value)
         else if (u.kind === 'mat3') gl.uniformMatrix3fv(loc, false, u.value)
         else {
           gl.activeTexture(gl.TEXTURE0 + unit)

@@ -41,6 +41,9 @@ Theme tokens are on `:root` in `styles.css`: `--bg`, `--panel`, `--tile`, `--lin
         │     .curve-tabs → button.curve-tab (.active, --channel color, span.curve-dot when changed) + "Reset R" link
         │     svg.curve-graph → g.curve-histogram (path.hist-r / .hist-g / .hist-b), .curve-grid, .curve-diagonal, path.curve-line (.other = other channels), circle.curve-point
         │   Color Mixer has .color-mixer: .mixer-tabs → button.mixer-tab (.active, span.mixer-dot when changed), then 8 label.slider with input.track-mix (inline gradient)
+        │   Color Mixer sub-group: .mixer-mode (button.mixer-mode-tab Mixer | Point Color); Point Color = .point-color:
+        │     .point-swatches (button.point-pick eyedropper, .active while picking; button.point-swatch per picked color), sliders, .point-remove;
+        │     .edit-stage.picking while the eyedropper is on (crosshair cursor)
         │   Effects has 2 × .effect-group (Grain, Vignette), each a .wheel-head and sliders
         │   Color Balance has 3 × .wheel (.wheel-head with .swatch, then Hue + Amount sliders)
         └── p.hint
@@ -67,6 +70,7 @@ Theme tokens are on `:root` in `styles.css`: `--bg`, `--panel`, `--tile`, `--lin
 - Sliders commit an undo step on `pointerup` / `keyup`. A custom slider must keep these events.
 - The curve graph uses pointer capture and `touch-action: none`; keep both, and keep it square (`aspect-ratio: 1`).
 - Crop tool: `.edit-stage > .crop-layer` must keep `grid-area: auto` (a placed grid child is positioned inside the stage padding and misses the canvas). The shade is clipped in `.crop-shade`; `.crop-box` and its handles are not clipped, so the handles stay grabbable at the photo edges.
+- **Every icon-only control needs a name**: `title` (shown with its shortcut, e.g. `Undo (⌘Z)`) or `aria-label`. The shared hover tooltip (`src/renderer/src/lib/tooltip.ts`, style `.tooltip`) shows it after 0.35 s; it moves `title` to `data-tip` so the slow native tooltip does not show too.
 - Window minimum size is 900 × 600. The layout must work there.
 
 ## Ideas to consider

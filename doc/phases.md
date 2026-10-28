@@ -70,7 +70,6 @@ Estimate: 1–2 weeks.
   - [x] 8 color ranges: red, orange, yellow, green, aqua, blue, purple, magenta
   - [x] Hue, Saturation and Luminance per range, −100 … +100; tabs in a new Color Mixer section
   - [x] GPU: smooth hue weights (overlapping ranges, no hard edges), in the `color` pass; low-saturation pixels get less change, so greys stay grey
-  - [ ] Optional later: targeted adjustment (drag on the photo to change the color under the pointer)
 - [x] **Grain and vignette** (high priority)
   - [x] Grain: Amount, Size, Roughness; luminance-weighted (strongest in midtones), fixed seed per photo, so the grain does not change between renders
   - [x] Grain scales with the output size, so a proxy, a thumbnail and a full-resolution export look the same
@@ -81,7 +80,8 @@ Estimate: 1–2 weeks.
   - [x] Color Mixer: a row of 8 color circles (dot = changed, double-click = reset) + 3 sliders (Hue, Saturation, Luminance) for the selected color, in place of the H / S / L tabs and 8 sliders; no sidecar or shader change (`ColorMixer.tsx`)
   - [x] Color Grading: color wheels (handle angle = hue, distance = amount; outer ring = hue only), view switcher 3-Way / Shadows / Midtones / Highlights / Global; Shift / ⌘ / ⌥ modifiers, double-click reset, arrow keys; Hue / Saturation number sliders under a disclosure in the single views (`ColorGrading.tsx`)
   - [x] Color Grading values: Luminance per wheel, Global wheel, Blending (50), Balance (0); old sidecars load with defaults. Shader: Balance = exponent on luminance, Blending < 50 narrows the range weights, > 50 mixes them toward 1; at 50 / 0 the weights are the same as before
-  - [ ] Later: ⌥-drag range preview, targeted adjustment on the photo, Point Color (eyedropper)
+  - [x] **Point Color** (a second Color Mixer tab, like Lightroom): eyedropper picks up to 8 exact colors in the photo (it reads the image as it enters the `color` pass, mapped through crop / rotation); per color Hue / Saturation / Luminance shift and Range; soft weights by distance in hue, saturation and lightness (greys match by saturation and lightness only); sidecar group `pointColor`
+  - [ ] Later: ⌥-drag range preview (photo grey except the pixels a slider changes) and targeted adjustment (drag up / down on the photo to change the color under the pointer)
 - [ ] Copy EXIF (camera, lens, date) into exports
 - [ ] Viewer preview of edited photos at full resolution (now: editor-proxy size, 2560 px)
 - [x] Edit tab grouped like Lightroom's Edit panel: **Light** (+ Curve), **Color** (+ Color Mixer, Color Grading), **Effects**; Straighten / Vertical / Horizontal stay in the Crop tool only; Detail (sharpening, noise reduction) and Optics (lens profile) come with their tools

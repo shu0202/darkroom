@@ -120,3 +120,31 @@ export function hueOffset(hue: number): Vec3 {
   const y = rgb[0] * LUMA[0] + rgb[1] * LUMA[1] + rgb[2] * LUMA[2]
   return [rgb[0] - y, rgb[1] - y, rgb[2] - y]
 }
+
+/**
+ * Hue (0–1), saturation (0–1) and lightness (0–1) of a linear-light color, measured the way the
+ * color pass measures each pixel for Point Color: HSV of the gamma-2.2 values, lightness from luminance.
+ */
+export function pointRef([r, g, b]: [number, number, number]): Vec3 {
+  const e = [r, g, b].map((v) => Math.pow(Math.max(v, 0), 1 / 2.2))
+  const max = Math.max(...e)
+  const min = Math.min(...e)
+  const d = max - min
+  let h = 0
+  if (d > 1e-10) {
+    if (max === e[0]) h = ((e[1] - e[2]) / d + 6) % 6
+    else if (max === e[1]) h = (e[2] - e[0]) / d + 2
+    else h = (e[0] - e[1]) / d + 4
+  }
+  const y = r * LUMA[0] + g * LUMA[1] + b * LUMA[2]
+  return [h / 6, max > 1e-10 ? d / max : 0, Math.min(1, Math.pow(Math.max(y, 0), 1 / 2.2))]
+}
+
+/** sRGB CSS color of a linear-light color, for swatches */
+export function cssOfLinear([r, g, b]: [number, number, number]): string {
+  const enc = (v: number): number => {
+    const c = Math.min(1, Math.max(0, v))
+    return Math.round(255 * (c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055))
+  }
+  return `rgb(${enc(r)}, ${enc(g)}, ${enc(b)})`
+}
