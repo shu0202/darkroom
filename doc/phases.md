@@ -52,7 +52,7 @@ Estimate: 1–2 weeks.
 - [x] Sidecar JSON (`<photo>.edit.json`, `version` field): autosave, atomic write, removed when all edits are reset
 - [x] Undo / redo (Edit menu, ⌘Z / ⇧⌘Z, buttons), reset per slider (double-click), per group and all
 - [x] Adjustments: exposure, brightness, contrast, white balance (temperature / tint, Bradford adaptation), saturation, vibrance
-- [x] Color balance (shadows / midtones / highlights: hue + amount)
+- [x] Color balance (shadows / midtones / highlights: hue + amount) — now Color Grading with wheels, see below
 - [x] Tone curves: RGB master + red / green / blue, monotone cubic spline, 1024-entry GPU lookup table (`curves` pass after `tone`)
 - [x] R / G / B histogram behind the curve editor (input of the curves pass, counted on the GPU, updates 120 ms after the last change)
 - [x] Before / after compare (hold **\\** or the **Before** button)
@@ -62,13 +62,13 @@ Estimate: 1–2 weeks.
 - [x] Export (**⌘E** in the viewer or editor): full-resolution GPU render, JPEG or 16-bit TIFF with an sRGB profile, optional long-edge size, to `Exports/` next to the photo or a chosen folder; never overwrites
 - [x] Tool rail at the right edge, like Lightroom's tool strip: **Edit** (E), **Crop & Rotate** (C), **History** (⇧V); a dot shows the tools that have changes
 - [x] **Light: Highlights, Shadows, Whites, Blacks** (high priority) — read [light-sliders.md](light-sliders.md) first (global vs edge-aware, what Lightroom does, implementation notes)
-  - [x] Four sliders, −100 … +100, in the Tone section after Contrast
+  - [x] Four sliders, −100 … +100, in the Light section after Contrast
   - [x] Global for now: smooth luminance weights per range (no blur), in the `tone` pass after exposure / contrast; Whites / Blacks move the end points, Highlights / Shadows bend the upper / lower range
   - [x] Scale all channels by the same factor, so hues do not shift (as contrast does now); tested monotonic with all four at ±100
   - [ ] Phase 4 replaces the Highlights / Shadows weights with the edge-aware filter; the sliders and sidecar values stay the same
 - [x] **Color mixer (HSL)** (high priority)
   - [x] 8 color ranges: red, orange, yellow, green, aqua, blue, purple, magenta
-  - [x] Hue, Saturation and Luminance per range, −100 … +100; tabs in a new Color Mixer section
+  - [x] Hue, Saturation and Luminance per range, −100 … +100 (now shown as color circles, see below)
   - [x] GPU: smooth hue weights (overlapping ranges, no hard edges), in the `color` pass; low-saturation pixels get less change, so greys stay grey
 - [x] **Grain and vignette** (high priority)
   - [x] Grain: Amount, Size, Roughness; luminance-weighted (strongest in midtones), fixed seed per photo, so the grain does not change between renders
@@ -81,7 +81,15 @@ Estimate: 1–2 weeks.
   - [x] Color Grading: color wheels (handle angle = hue, distance = amount; outer ring = hue only), view switcher 3-Way / Shadows / Midtones / Highlights / Global; Shift / ⌘ / ⌥ modifiers, double-click reset, arrow keys; Hue / Saturation number sliders under a disclosure in the single views (`ColorGrading.tsx`)
   - [x] Color Grading values: Luminance per wheel, Global wheel, Blending (50), Balance (0); old sidecars load with defaults. Shader: Balance = exponent on luminance, Blending < 50 narrows the range weights, > 50 mixes them toward 1; at 50 / 0 the weights are the same as before
   - [x] **Point Color** (a second Color Mixer tab, like Lightroom): eyedropper picks up to 8 exact colors in the photo (it reads the image as it enters the `color` pass, mapped through crop / rotation); per color Hue / Saturation / Luminance shift and Range; soft weights by distance in hue, saturation and lightness (greys match by saturation and lightness only); sidecar group `pointColor`
-  - [ ] Later: ⌥-drag range preview (photo grey except the pixels a slider changes) and targeted adjustment (drag up / down on the photo to change the color under the pointer)
+  - [x] **⌥-drag range preview**: hold ⌥ while you press or drag a Mixer or Point Color slider → the photo turns grey except the pixels that color affects (shader flag in the `color` pass, same weights as the edit)
+  - [x] **Targeted adjustment** (target button in the Mixer, with Hue / Saturation / Luminance): drag up / down on the photo; the one or two mixer ranges of the color under the pointer change by their weights, and that color's circle gets selected; Esc turns it off
+- [x] Edit view UI
+  - [x] Zoom and pan the photo in the editor, like the viewer (⌘+ / ⌘− / ⌘0 / ⌘9, drag, scroll)
+  - [x] Collapsible sections and sub-groups; the open / closed state is kept per viewer (`localStorage`)
+  - [x] History panel (⇧V): every step by name, click to go back to any step, the original photo, snapshots for this session; the panel can float over the editor
+  - [x] Editor bar: Back, Undo and Redo are frameless arrow icons; Before, Export… and Reset all are text buttons
+  - [x] Hover tooltips for every icon (shared `tooltip.ts`, 0.35 s, shows the shortcut, e.g. `Undo (⌘Z)`); `data-no-tip` turns it off (color grading wheels)
+- [x] Thumbnail cache moved to `PhotoCache/` in the user-data folder (`cache/` was the same folder as Chromium's `Cache/` on case-insensitive disks)
 - [ ] Copy EXIF (camera, lens, date) into exports
 - [ ] Viewer preview of edited photos at full resolution (now: editor-proxy size, 2560 px)
 - [x] Edit tab grouped like Lightroom's Edit panel: **Light** (+ Curve), **Color** (+ Color Mixer, Color Grading), **Effects**; Straighten / Vertical / Horizontal stay in the Crop tool only; Detail (sharpening, noise reduction) and Optics (lens profile) come with their tools

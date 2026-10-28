@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { defaultEffects, defaultParams, sameParams, type EditParams } from '../../../shared/edits'
+import { defaultEffects, defaultParams, MIX_RANGES, sameParams, type MixRange, type EditParams } from '../../../shared/edits'
 import type { MediaEntry } from '../../../shared/types'
 import { originalThumbUrl, proxyUrl } from '../lib/format'
 import ColorGrading from './ColorGrading'
@@ -12,7 +12,8 @@ import ExportDialog from './ExportDialog'
 import Slider from './Slider'
 import HistoryPanel, { type Snapshot } from './HistoryPanel'
 import { fitAspect, flipGeometry, frameSize, outputToSource, rotateGeometry } from '../lib/gl/geometry'
-import { EditPipeline, type Histogram } from '../lib/gl/pipeline'
+import { EditPipeline, type Histogram, type RangePreview } from '../lib/gl/pipeline'
+import { mixWeights } from '../lib/mixer'
 import { setHistoryHandler } from '../lib/history'
 import { useEdits, type SaveStatus } from '../lib/useEdits'
 import { usePanZoom } from '../lib/zoom'
@@ -88,6 +89,14 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
   // Color Mixer tab, and the Point Color eyedropper
   const [mixerTab, setMixerTab] = useState<'mixer' | 'point'>('mixer')
   const [picking, setPicking] = useState(false)
+  // Targeted adjustment: drag up / down on the photo to change the mixer color under the pointer
+  const [targeting, setTargeting] = useState(false)
+  const [targetProp, setTargetProp] = useState<'hue' | 'saturation' | 'luminance'>('saturation')
+  const [mixerFocus, setMixerFocus] = useState<MixRange | null>(null)
+  const [mixerRange, setMixerRange] = useState<MixRange>('red')
+  // ⌥-drag range preview: ⌥ held while a Mixer or Point Color slider is dragged
+  const [altDown, setAltDown] = useState(false)
+  const [sliderDrag, setSliderDrag] = useState<'mixer' | 'point' | null>(null)
   const [pointIndex, setPointIndex] = useState(0)
   const [tool, setTool] = useState<Tool>('edit')
   const cropping = tool === 'crop'
@@ -155,6 +164,33 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
     canvas.classList.toggle('panning', zoom.panning)
   }, [transform, transition, zoom.zoomed, zoom.panning, ready])
 
+  const preview: RangePreview | null =
+    altDown && sliderDrag === 'mixer'
+      ? { kind: 'mixer', index: MIX_RANGES.indexOf(mixerRange) }
+      : altDown && sliderDrag === 'point' && params.pointColor.points.length
+        ? { kind: 'point', index: Math.min(pointIndex, params.pointColor.points.length - 1) }
+        : null
+
+  // ⌥ is tracked on its own, so the preview follows the key while a slider is held
+  useEffect(() => {
+    const key = (e: KeyboardEvent): void => setAltDown(e.altKey)
+    const up = (): void => setSliderDrag(null)
+    const reset = (): void => {
+      setAltDown(false)
+      setSliderDrag(null)
+    }
+    window.addEventListener('keydown', key)
+    window.addEventListener('keyup', key)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('blur', reset)
+    return () => {
+      window.removeEventListener('keydown', key)
+      window.removeEventListener('keyup', key)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('blur', reset)
+    }
+  }, [])
+
   // Coalesce renders to one per frame
   const frame = useRef<number | null>(null)
   useEffect(() => {
@@ -164,7 +200,7 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
     const shown = compare ? { ...defaultParams(), geometry: params.geometry } : params
     frame.current = requestAnimationFrame(() => {
       frame.current = null
-      pipelineRef.current?.render(shown, { fullFrame: cropping })
+      pipelineRef.current?.render(shown, { fullFrame: cropping, preview: compare ? null : preview })
     })
     // The histogram needs a GPU read-back, so it follows the edits a moment later, not every frame
     if (compare) return
@@ -173,7 +209,7 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
       if (h) setHistogram(h)
     }, HISTOGRAM_DELAY_MS)
     return () => clearTimeout(t)
-  }, [params, compare, ready, cropping])
+  }, [params, compare, ready, cropping, preview])
 
   const pickTool = useCallback(
     (next: Tool) => {
@@ -196,9 +232,10 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
     const onDown = (e: KeyboardEvent): void => {
       // The export dialog handles its own keys
       if (exporting) return
-      if (picking && e.key === 'Escape') {
+      if ((picking || targeting) && e.key === 'Escape') {
         e.stopPropagation()
         setPicking(false)
+        setTargeting(false)
         return
       }
       if ((e.key === 'e' || e.key === 'E') && (e.metaKey || e.ctrlKey)) {
@@ -235,7 +272,7 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
       window.removeEventListener('keydown', onDown, true)
       window.removeEventListener('keyup', onUp, true)
     }
-  }, [close, cropping, toggleCrop, pickTool, exporting, picking])
+  }, [close, cropping, toggleCrop, pickTool, exporting, picking, targeting])
 
   const change = <G extends 'whiteBalance' | 'tone' | 'light' | 'color'>(group: G, key: keyof EditParams[G], value: number): void =>
     set({ ...params, [group]: { ...params[group], [key]: value } })
@@ -279,17 +316,59 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
     return ASPECTS.find((x) => x.value && Math.abs(x.value - a) < 0.001)?.label ?? 'Free'
   })()
 
-  /** Point Color eyedropper: reads the photo under the pointer as it enters the color stage */
-  const pickColorAt = (clientX: number, clientY: number): void => {
+  /** The photo's color under the pointer, as it enters the color stage (what Point Color and the mixer compare) */
+  const colorAt = (clientX: number, clientY: number): [number, number, number] | null => {
     const canvas = canvasRef.current
     const pipeline = pipelineRef.current
-    if (!canvas || !pipeline) return
+    if (!canvas || !pipeline) return null
     const r = canvas.getBoundingClientRect()
     const tx = (clientX - r.left) / r.width
     const ty = (clientY - r.top) / r.height
-    if (tx < 0 || tx > 1 || ty < 0 || ty > 1) return
+    if (tx < 0 || tx > 1 || ty < 0 || ty > 1) return null
     const [u, v] = outputToSource(srcSize[0], srcSize[1], params.geometry, tx, ty, cropping)
-    const color = pipeline.sample(params, 'color', u, v, { fullFrame: cropping })
+    return pipeline.sample(params, 'color', u, v, { fullFrame: cropping })
+  }
+
+  /**
+   * Targeted adjustment: the color under the pointer belongs to one or two mixer ranges; dragging
+   * up raises (down lowers) the chosen value of both, in proportion to their weights.
+   */
+  const startTarget = (clientX: number, clientY: number): void => {
+    const color = colorAt(clientX, clientY)
+    if (!color) return
+    const { a, b, wa, wb } = mixWeights(color)
+    if (wa + wb < 0.05) return
+    setMixerFocus(wa >= wb ? a : b)
+    const start = params
+    const total = wa + wb
+    const prop = targetProp
+    const clamp = (v: number): number => Math.round(Math.min(100, Math.max(-100, v)))
+    const onMove = (ev: PointerEvent): void => {
+      const delta = (clientY - ev.clientY) * 0.5
+      const m = start.colorMixer
+      set({
+        ...start,
+        colorMixer: {
+          ...m,
+          [a]: { ...m[a], [prop]: clamp(m[a][prop] + (delta * wa) / total) },
+          [b]: { ...m[b], [prop]: clamp(m[b][prop] + (delta * wb) / total) }
+        }
+      })
+    }
+    const onUp = (): void => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+      commit(undefined, 'Targeted Adjustment')
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+  }
+
+  /** Point Color eyedropper: reads the photo under the pointer as it enters the color stage */
+  const pickColorAt = (clientX: number, clientY: number): void => {
+    const color = colorAt(clientX, clientY)
     if (!color) return
     const round4 = (n: number): number => Math.round(n * 10000) / 10000
     const points = [
@@ -350,15 +429,16 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
 
       <div className="editor-body">
         <div
-          className={['edit-stage', cropping && 'cropping', picking && 'picking'].filter(Boolean).join(' ')}
+          className={['edit-stage', cropping && 'cropping', picking && 'picking', targeting && 'targeting'].filter(Boolean).join(' ')}
           ref={holderRef}
           {...(ready && !cropping ? zoom.handlers : {})}
           onPointerDownCapture={(e) => {
-            // With the eyedropper on, a click picks a color instead of panning
-            if (!picking || e.button !== 0) return
+            // With the eyedropper or the targeted adjustment on, the pointer works on colors, not on panning
+            if ((!picking && !targeting) || e.button !== 0) return
             e.stopPropagation()
             e.preventDefault()
-            pickColorAt(e.clientX, e.clientY)
+            if (picking) pickColorAt(e.clientX, e.clientY)
+            else startTarget(e.clientX, e.clientY)
           }}
         >
           {ready && cropping && (
@@ -525,7 +605,8 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
                         className={mixerTab === m ? 'mixer-mode-tab active' : 'mixer-mode-tab'}
                         onClick={() => {
                           setMixerTab(m)
-                          if (m === 'mixer') setPicking(false)
+                          setPicking(false)
+                          setTargeting(false)
                         }}
                       >
                         {m === 'mixer' ? 'Mixer' : 'Point Color'}
@@ -536,12 +617,48 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
                     ))}
                   </div>
                   {mixerTab === 'mixer' ? (
-                    <ColorMixer
-                      mixer={params.colorMixer}
-                      onChange={(colorMixer) => set({ ...params, colorMixer })}
-                      onCommit={(colorMixer) => commit(colorMixer ? { ...params, colorMixer } : undefined)}
-                    />
+                    <div
+                      className="mixer-body"
+                      onPointerDownCapture={(e) => (e.target as Element).closest('.slider') && setSliderDrag('mixer')}
+                    >
+                      <div className="target-row">
+                        <button
+                          className={targeting ? 'target-tool active' : 'target-tool'}
+                          onClick={() => {
+                            setTargeting(!targeting)
+                            setPicking(false)
+                          }}
+                          aria-pressed={targeting}
+                          aria-label="Targeted adjustment"
+                          title={targeting ? 'Drag up or down on the photo (Esc to stop)' : 'Targeted adjustment: drag on the photo to change the color under the pointer'}
+                        >
+                          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden>
+                            <circle cx="12" cy="12" r="7" />
+                            <circle cx="12" cy="12" r="2" />
+                            <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+                          </svg>
+                        </button>
+                        <select
+                          value={targetProp}
+                          onChange={(e) => setTargetProp(e.target.value as typeof targetProp)}
+                          aria-label="Value the targeted adjustment changes"
+                        >
+                          <option value="hue">Hue</option>
+                          <option value="saturation">Saturation</option>
+                          <option value="luminance">Luminance</option>
+                        </select>
+                        {targeting && <span className="muted small">Drag on the photo</span>}
+                      </div>
+                      <ColorMixer
+                        mixer={params.colorMixer}
+                        focus={mixerFocus}
+                        onRangeChange={setMixerRange}
+                        onChange={(colorMixer) => set({ ...params, colorMixer })}
+                        onCommit={(colorMixer) => commit(colorMixer ? { ...params, colorMixer } : undefined)}
+                      />
+                    </div>
                   ) : (
+                    <div onPointerDownCapture={(e) => (e.target as Element).closest('.slider') && setSliderDrag('point')}>
                     <PointColor
                       points={params.pointColor.points}
                       selected={Math.min(pointIndex, Math.max(0, params.pointColor.points.length - 1))}
@@ -551,6 +668,7 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
                       onChange={(points) => set({ ...params, pointColor: { points } })}
                       onCommit={(points, label) => commit(points ? { ...params, pointColor: { points } } : undefined, label)}
                     />
+                    </div>
                   )}
                 </SubSection>
                 <SubSection title="Color Grading" onReset={isDefaultGroup('colorBalance') ? undefined : () => resetGroup('colorBalance')}>

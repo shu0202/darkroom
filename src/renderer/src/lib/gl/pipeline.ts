@@ -39,7 +39,11 @@ interface RenderContext {
   /** Size of the rendered result in pixels */
   outWidth: number
   outHeight: number
+  preview: RangePreview | null
 }
+
+/** Range preview (⌥-drag): grey photo except the pixels one mixer range or one point color changes */
+export type RangePreview = { kind: 'mixer'; index: number } | { kind: 'point'; index: number }
 
 interface PassDef {
   name: string
@@ -61,6 +65,8 @@ export interface RenderOptions {
   histogramAfter?: string
   /** Ignore the crop, so the crop tool can show the whole frame */
   fullFrame?: boolean
+  /** Show which pixels a mixer range or point color changes */
+  preview?: RangePreview | null
 }
 
 const VERT = `#version 300 es
@@ -193,6 +199,7 @@ uniform float uPointCount;    // Point Color: number of picked colors
 uniform vec3 uPointRef[8];    // hue (0–1), saturation, lightness of each picked color
 uniform vec3 uPointShift[8];  // hue, saturation, luminance shift, −1 … +1
 uniform float uPointRange[8]; // 0 … 1
+uniform vec2 uPreview;        // range preview: mode (0 off, 1 mixer range, 2 point color), index
 // Range centers in degrees: red, orange, yellow, green, aqua, blue, purple, magenta
 const float CENTERS[8] = float[8](0.0, 30.0, 60.0, 120.0, 180.0, 240.0, 270.0, 300.0);
 vec3 rgb2hsv(vec3 c) {
@@ -212,6 +219,7 @@ void main() {
   // Point Color weights use the color as it enters this pass: the color the eyedropper picked.
   // Distance to each picked color in hue, saturation and lightness, with a soft edge.
   vec3 pointShift = vec3(0.0);
+  float previewW = 0.0;
   if (uPointCount > 0.0) {
     vec3 hsv0 = rgb2hsv(pow(c, vec3(1.0 / 2.2)));
     float l0 = clamp(pow(dot(c, LUMA), 1.0 / 2.2), 0.0, 1.0);
@@ -224,7 +232,9 @@ void main() {
       // Hue only counts when both colors have one; greys match by saturation and lightness
       float hueOn = smoothstep(0.04, 0.15, min(ref.y, hsv0.y));
       vec3 dist = vec3(dh / mix(6.0, 60.0, r) * hueOn, (hsv0.y - ref.y) / mix(0.08, 0.5, r), (l0 - ref.z) / mix(0.08, 0.6, r));
-      pointShift += (1.0 - smoothstep(0.5, 1.0, length(dist))) * uPointShift[k];
+      float wk = 1.0 - smoothstep(0.5, 1.0, length(dist));
+      pointShift += wk * uPointShift[k];
+      if (uPreview.x == 2.0 && float(k) == uPreview.y) previewW = wk;
     }
     pointShift = clamp(pointShift, -1.0, 1.0);
   }
@@ -254,6 +264,9 @@ void main() {
   float s = smoothstep(0.0, 1.0, fr);
   // Greys and near-greys have no clear hue, so they change little or not at all
   float strength = smoothstep(0.02, 0.2, hsv.y);
+  if (uPreview.x == 1.0) {
+    previewW = strength * ((float(i) == uPreview.y ? 1.0 - s : 0.0) + (float(j) == uPreview.y ? s : 0.0));
+  }
   float dh = mix(uMixHue[i], uMixHue[j], s) * strength;
   float ds = mix(uMixSat[i], uMixSat[j], s) * strength;
   float dl = mix(uMixLum[i], uMixLum[j], s) * strength;
@@ -289,9 +302,12 @@ void main() {
   vec3 w = vec3(ws, max(1.0 - ws - wh, 0.0), wh);
   w = mix(pow(w, vec3(uSharpen)), vec3(1.0), uSpread);
   e += w.x * uShadows + w.y * uMidtones + w.z * uHighlights + uGlobal;
+  // Range preview: everything the selected range or point does not touch turns grey
+  if (uPreview.x > 0.0) e = mix(vec3(dot(e, LUMA)), e, previewW);
   outColor = vec4(pow(max(e, 0.0), vec3(2.2)), 1.0);
 }`,
-    uniforms: (p) => ({
+    uniforms: (p, ctx) => ({
+      uPreview: { kind: '2f', value: ctx.preview ? [ctx.preview.kind === 'mixer' ? 1 : 2, ctx.preview.index] : [0, 0] },
       uSaturation: f(1 + p.color.saturation / 100),
       uVibrance: f(p.color.vibrance / 100),
       uShadows: wheel(p.colorBalance.shadows),
@@ -613,7 +629,14 @@ export class EditPipeline {
   private run(params: EditParams, opts: RenderOptions, output: WebGLFramebuffer | null, outW: number, outH: number): Histogram | null {
     let histogram: Histogram | null = null
     const { gl } = this
-    const ctx: RenderContext = { width: this.width, height: this.height, fullFrame: opts.fullFrame ?? false, outWidth: outW, outHeight: outH }
+    const ctx: RenderContext = {
+      width: this.width,
+      height: this.height,
+      fullFrame: opts.fullFrame ?? false,
+      outWidth: outW,
+      outHeight: outH,
+      preview: opts.preview ?? null
+    }
     gl.viewport(0, 0, this.width, this.height)
     gl.bindVertexArray(this.vao)
 
@@ -772,7 +795,7 @@ export class EditPipeline {
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
       throw new Error(`Pass "${def.name}" does not link: ${gl.getProgramInfoLog(program)}`)
     }
-    const names = Object.keys(def.uniforms(defaultParams(), { width: 1, height: 1, fullFrame: false, outWidth: 1, outHeight: 1 }))
+    const names = Object.keys(def.uniforms(defaultParams(), { width: 1, height: 1, fullFrame: false, outWidth: 1, outHeight: 1, preview: null }))
     return {
       def,
       program,

@@ -70,7 +70,7 @@ Changes in 3-Way and the single views are the same values.
 - Drop the H / S / L tab bar and the 8-slider list: 8 rows → 3 rows plus one row of circles.
 - Remember the selected color per session (or in `localStorage`).
 - Double-click a circle → reset that color.
-- Later: ⌥-drag range preview (needs a shader flag), targeted adjustment on the photo. Point Color is done (`PointColor.tsx`, the Mixer | Point Color tabs).
+- Done: ⌥-drag range preview, targeted adjustment (target button + Hue / Saturation / Luminance select), Point Color (`PointColor.tsx`, the Mixer | Point Color tabs).
 - No change to the sidecar `colorMixer` group or the shader.
 
 ### Color Grading — wheels

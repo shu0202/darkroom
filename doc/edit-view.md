@@ -44,6 +44,8 @@ Theme tokens are on `:root` in `styles.css`: `--bg`, `--panel`, `--tile`, `--lin
         │   Color Mixer sub-group: .mixer-mode (button.mixer-mode-tab Mixer | Point Color); Point Color = .point-color:
         │     .point-swatches (button.point-pick eyedropper, .active while picking; button.point-swatch per picked color), sliders, .point-remove;
         │     .edit-stage.picking while the eyedropper is on (crosshair cursor)
+        │   Mixer tab: .mixer-body → .target-row (button.target-tool, .active while on; select; hint), then the color circles;
+        │     .edit-stage.targeting while the targeted adjustment is on (ns-resize cursor)
         │   Effects has 2 × .effect-group (Grain, Vignette), each a .wheel-head and sliders
         │   Color Balance has 3 × .wheel (.wheel-head with .swatch, then Hue + Amount sliders)
         └── p.hint

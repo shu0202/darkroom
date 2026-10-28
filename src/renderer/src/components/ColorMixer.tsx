@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { MIX_RANGES, type MixAdjust, type MixRange } from '../../../shared/edits'
 import Slider from './Slider'
 
@@ -8,6 +8,10 @@ interface Props {
   onChange(next: Record<MixRange, MixAdjust>): void
   /** Makes the change an undo step; with `next`, sets and commits in one step */
   onCommit(next?: Record<MixRange, MixAdjust>): void
+  /** Selects this color circle when it changes (targeted adjustment selects the color under the pointer) */
+  focus?: MixRange | null
+  /** Tells the editor which color circle is selected (for the ⌥-drag range preview) */
+  onRangeChange?(range: MixRange): void
 }
 
 type Mode = keyof MixAdjust
@@ -38,12 +42,16 @@ function track(mode: Mode, r: MixRange): string {
 let lastRange: MixRange = 'red'
 
 /** Like Lightroom's Color mode: a row of color circles, then Hue / Saturation / Luminance for the picked color. */
-export default function ColorMixer({ mixer, onChange, onCommit }: Props): React.JSX.Element {
+export default function ColorMixer({ mixer, onChange, onCommit, focus, onRangeChange }: Props): React.JSX.Element {
   const [range, setRange] = useState<MixRange>(lastRange)
   const pick = (r: MixRange): void => {
     lastRange = r
     setRange(r)
   }
+  useEffect(() => {
+    if (focus) pick(focus)
+  }, [focus])
+  useEffect(() => onRangeChange?.(range), [range, onRangeChange])
   const withValue = (mode: Mode, v: number): Record<MixRange, MixAdjust> => ({ ...mixer, [range]: { ...mixer[range], [mode]: v } })
 
   return (

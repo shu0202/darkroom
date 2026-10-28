@@ -1406,3 +1406,35 @@ input[type='range']:focus-visible::-webkit-slider-thumb {
 .edit-stage.picking .edit-canvas {
   cursor: crosshair;
 }
+
+/* Targeted adjustment row in the Color Mixer */
+.target-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.target-row select {
+  font: inherit;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--tile);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 3px 4px;
+}
+.target-tool {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+.target-tool.active {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.edit-stage.targeting,
+.edit-stage.targeting .edit-canvas {
+  cursor: ns-resize;
+}
