@@ -296,6 +296,9 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
     />
   )
 
+  // Stable, so the export dialog takes its preview once
+  const capturePreview = useCallback(() => captureThumb(canvasRef.current, 640), [])
+
   const takeSnapshot = (): void => {
     commit()
     snapshotCount.current += 1
@@ -751,7 +754,9 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
           })}
         </nav>
       </div>
-      {exporting && <ExportDialog file={file} onClose={() => setExporting(false)} beforeExport={flush} />}
+      {exporting && (
+        <ExportDialog file={file} onClose={() => setExporting(false)} beforeExport={flush} capturePreview={capturePreview} />
+      )}
     </div>
   )
 }
@@ -996,9 +1001,9 @@ function floatingSections(): Record<string, FloatPos> {
 }
 
 /** A small JPEG of what the canvas shows now, for a snapshot row. */
-function captureThumb(canvas: HTMLCanvasElement | null): string | undefined {
+function captureThumb(canvas: HTMLCanvasElement | null, edge = 64): string | undefined {
   if (!canvas || !canvas.width) return undefined
-  const k = 64 / Math.max(canvas.width, canvas.height)
+  const k = edge / Math.max(canvas.width, canvas.height)
   const out = document.createElement('canvas')
   out.width = Math.max(1, Math.round(canvas.width * k))
   out.height = Math.max(1, Math.round(canvas.height * k))

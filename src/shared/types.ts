@@ -99,6 +99,16 @@ export interface ExportOptions {
   folder: string | null
   /** Copy the camera data (EXIF: camera, lens, date, exposure; never the location) */
   metadata: boolean
+  /** A fixed canvas: the whole photo is centred on it, the space around it is white. Replaces longEdge. */
+  template: ExportTemplate
+}
+
+export type ExportTemplate = 'none' | 'instagram-portrait' | 'instagram-landscape'
+
+/** Canvas size of each template, in pixels */
+export const EXPORT_TEMPLATES: Record<Exclude<ExportTemplate, 'none'>, { label: string; width: number; height: number }> = {
+  'instagram-portrait': { label: 'Instagram portrait', width: 1080, height: 1350 },
+  'instagram-landscape': { label: 'Instagram landscape', width: 1080, height: 566 }
 }
 
 export interface ExportProgress {

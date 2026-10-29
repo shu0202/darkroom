@@ -2,7 +2,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import sharp from 'sharp'
 import { defaultParams } from '../shared/edits'
-import type { ExportOptions, RenderChunk } from '../shared/types'
+import { EXPORT_TEMPLATES, type ExportOptions, type RenderChunk } from '../shared/types'
 import { assertAllowed, rootFor } from './access'
 import { extOf, kindOf } from './formats'
 import { getFullSource } from './images'
@@ -45,7 +45,8 @@ function readOptions(raw: unknown): ExportOptions {
     quality,
     longEdge,
     folder: typeof o.folder === 'string' ? o.folder : null,
-    metadata: o.metadata !== false
+    metadata: o.metadata !== false,
+    template: typeof o.template === 'string' && o.template in EXPORT_TEMPLATES ? (o.template as ExportOptions['template']) : 'none'
   }
 }
 
@@ -64,7 +65,8 @@ async function writeNew(dir: string, base: string, ext: string, data: Buffer): P
 }
 
 /**
- * Renders the photo at full size with its saved edits and writes a JPEG or a 16-bit TIFF.
+ * Renders the photo at full size with its saved edits and writes it in the chosen format: at
+ * full size, at a long edge, or centred on a template canvas.
  * Returns the new file's path.
  */
 export async function exportPhoto(photo: unknown, rawOptions: unknown, progress: (p: number) => void): Promise<string> {
@@ -98,7 +100,13 @@ export async function exportPhoto(photo: unknown, rawOptions: unknown, progress:
   // A Uint16Array input plus a 16-bit pipeline keeps all 16 bits through sharp
   let img = sharp(pixels, { raw: { width, height, channels: 3 }, limitInputPixels: false })
   if (depth === 16) img = img.pipelineColourspace('rgb16')
-  if (opts.longEdge) img = img.resize(opts.longEdge, opts.longEdge, { fit: 'inside', withoutEnlargement: true })
+  if (opts.template !== 'none') {
+    // The whole photo, scaled to fit and centred; the space around it is pure white
+    const t = EXPORT_TEMPLATES[opts.template]
+    img = img.resize(t.width, t.height, { fit: 'contain', position: 'centre', background: '#ffffff' })
+  } else if (opts.longEdge) {
+    img = img.resize(opts.longEdge, opts.longEdge, { fit: 'inside', withoutEnlargement: true })
+  }
   img = img.withIccProfile('srgb')
   const meta = opts.metadata ? await readPhotoMeta(file) : null
   const jpegOptions = { quality: opts.quality, chromaSubsampling: opts.quality >= 90 ? '4:4:4' : '4:2:0', mozjpeg: true }

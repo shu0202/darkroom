@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react'
-import type { ExportOptions, MediaEntry } from '../../../shared/types'
+import { EXPORT_TEMPLATES, type ExportOptions, type ExportTemplate, type MediaEntry } from '../../../shared/types'
+import { thumbUrl } from '../lib/format'
 
 interface Props {
   file: MediaEntry
   onClose(): void
   /** Runs before the export starts; the editor saves pending edits here */
   beforeExport?(): Promise<void>
+  /** Image of the photo as it is now, for the template preview; the saved thumbnail when absent */
+  capturePreview?(): string | undefined
 }
 
 const SIZES: { label: string; value: number | null }[] = [
@@ -18,13 +21,14 @@ const SIZES: { label: string; value: number | null }[] = [
 ]
 
 const OPTIONS_KEY = 'darkroom.export.options'
-const DEFAULTS: ExportOptions = { format: 'jpeg', quality: 90, longEdge: null, folder: null, metadata: true }
+const DEFAULTS: ExportOptions = { format: 'jpeg', quality: 90, longEdge: null, folder: null, metadata: true, template: 'none' }
 
 function savedOptions(): ExportOptions {
   try {
     const raw = JSON.parse(localStorage.getItem(OPTIONS_KEY) ?? '{}') as Partial<ExportOptions>
     // A picked folder needs a new pick after a restart, so it is not remembered
-    return { ...DEFAULTS, ...raw, folder: null }
+    const template = raw.template && raw.template in EXPORT_TEMPLATES ? raw.template : 'none'
+    return { ...DEFAULTS, ...raw, template, folder: null }
   } catch {
     return DEFAULTS
   }
@@ -38,10 +42,21 @@ type State =
 
 const nameOf = (p: string): string => p.split(/[\\/]/).filter(Boolean).at(-1) ?? p
 
-export default function ExportDialog({ file, onClose, beforeExport }: Props): React.JSX.Element {
+export default function ExportDialog({ file, onClose, beforeExport, capturePreview }: Props): React.JSX.Element {
   const [opts, setOpts] = useState<ExportOptions>(savedOptions)
   const [state, setState] = useState<State>({ step: 'options' })
   const running = state.step === 'running'
+  const template = opts.template !== 'none' ? EXPORT_TEMPLATES[opts.template] : null
+  const [preview, setPreview] = useState<string | null>(null)
+
+  // The editor's canvas shows unsaved edits too; wait two frames, so it has drawn after a tool change
+  useEffect(() => {
+    if (!capturePreview) return
+    let raf = requestAnimationFrame(() => {
+      raf = requestAnimationFrame(() => setPreview(capturePreview() ?? null))
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [capturePreview])
 
   useEffect(() => {
     try {
@@ -131,18 +146,37 @@ export default function ExportDialog({ file, onClose, beforeExport }: Props): Re
                 </label>
               )}
               <label className="export-row">
-                <span>Size</span>
-                <select
-                  value={String(opts.longEdge)}
-                  onChange={(e) => setOpts({ ...opts, longEdge: e.target.value === 'null' ? null : Number(e.target.value) })}
-                >
-                  {SIZES.map((s) => (
-                    <option key={s.label} value={String(s.value)}>
-                      {s.value ? `Long edge ${s.label}` : s.label}
+                <span>Template</span>
+                <select value={opts.template} onChange={(e) => setOpts({ ...opts, template: e.target.value as ExportTemplate })}>
+                  <option value="none">None</option>
+                  {Object.entries(EXPORT_TEMPLATES).map(([key, t]) => (
+                    <option key={key} value={key}>
+                      {t.label} ({t.width} × {t.height})
                     </option>
                   ))}
                 </select>
               </label>
+              {template ? (
+                <div className="export-template">
+                  <div className="export-template-canvas" style={{ aspectRatio: `${template.width} / ${template.height}` }}>
+                    <img src={preview ?? thumbUrl(file)} alt="" draggable={false} />
+                  </div>
+                </div>
+              ) : (
+                <label className="export-row">
+                  <span>Size</span>
+                  <select
+                    value={String(opts.longEdge)}
+                    onChange={(e) => setOpts({ ...opts, longEdge: e.target.value === 'null' ? null : Number(e.target.value) })}
+                  >
+                    {SIZES.map((s) => (
+                      <option key={s.label} value={String(s.value)}>
+                        {s.value ? `Long edge ${s.label}` : s.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <div className="export-row">
                 <span>Folder</span>
                 <span className="export-folder" title={opts.folder ?? undefined}>

@@ -139,7 +139,6 @@ export function LabelPopover({ title, labels, known, at, onChange, onClose }: Po
           </button>
         ))}
       </div>
-      <p className="muted small hint">Enter to add · Backspace to remove the last · Esc to close</p>
     </div>
   )
 }
