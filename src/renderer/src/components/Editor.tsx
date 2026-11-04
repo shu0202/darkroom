@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { defaultEffects, defaultParams, MIX_RANGES, sameParams, type MixRange, type EditParams } from '../../../shared/edits'
+import { applyPreset, type Preset } from '../../../shared/presets'
 import type { MediaEntry } from '../../../shared/types'
 import { originalThumbUrl, proxyUrl } from '../lib/format'
 import ColorGrading from './ColorGrading'
@@ -11,11 +12,14 @@ import CurveEditor from './CurveEditor'
 import ExportDialog from './ExportDialog'
 import Slider from './Slider'
 import HistoryPanel, { type Snapshot } from './HistoryPanel'
+import PresetPanel from './PresetPanel'
 import { fitAspect, flipGeometry, frameSize, outputToSource, rotateGeometry } from '../lib/gl/geometry'
 import { EditPipeline, type Histogram, type RangePreview } from '../lib/gl/pipeline'
 import { mixWeights } from '../lib/mixer'
 import { setHistoryHandler } from '../lib/history'
 import { useEdits, type SaveStatus } from '../lib/useEdits'
+import { applyPresetAmount, usePresets } from '../lib/presets'
+import { usePresetThumbs } from '../lib/presetThumbs'
 import { usePanZoom } from '../lib/zoom'
 
 const mod = navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl'
@@ -43,7 +47,7 @@ const ASPECTS: { label: string; value: number | null }[] = [
 ]
 
 /** Tools in the rail at the right edge, like Lightroom's tool strip */
-type Tool = 'edit' | 'crop' | 'history'
+type Tool = 'edit' | 'crop' | 'presets' | 'history'
 
 const TOOLS: { id: Tool; label: string; key: string; icon: React.ReactNode }[] = [
   {
@@ -60,6 +64,17 @@ const TOOLS: { id: Tool; label: string; key: string; icon: React.ReactNode }[] =
     )
   },
   { id: 'crop', label: 'Crop & Rotate', key: 'C', icon: <path d="M7 3v14h14M3 7h14v14" /> },
+  {
+    id: 'presets',
+    label: 'Presets',
+    key: '⇧P',
+    icon: (
+      <>
+        <rect x="8" y="3.5" width="12.5" height="12.5" rx="2" />
+        <path d="M16 20.5H5.5a2 2 0 0 1-2-2V8" />
+      </>
+    )
+  },
   {
     id: 'history',
     label: 'History',
@@ -101,6 +116,12 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
   const [tool, setTool] = useState<Tool>('edit')
   const cropping = tool === 'crop'
   const [exporting, setExporting] = useState(false)
+  // The preset under the pointer in the Presets panel: the photo shows it until the pointer leaves
+  const [hoverPreset, setHoverPreset] = useState<Preset | null>(null)
+  const presets = usePresets()
+  // The preset applied last, with the edits from before it, so its Amount can still change
+  const [applied, setApplied] = useState<{ preset: Preset; base: EditParams; amount: number; result: EditParams } | null>(null)
+  const [sourceImg, setSourceImg] = useState<HTMLImageElement | null>(null)
   const [srcSize, setSrcSize] = useState<[number, number]>([1, 1])
   const [histogram, setHistogram] = useState<Histogram | null>(null)
   // Snapshots live for this editing session only; they are not saved to the sidecar
@@ -139,6 +160,7 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
       .then(() => {
         if (!alive || !pipeline) return
         pipeline.setSource(img)
+        setSourceImg(img)
         setSrcSize([img.naturalWidth, img.naturalHeight])
         setReady(true)
       })
@@ -146,6 +168,7 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
     return () => {
       alive = false
       setReady(false)
+      setSourceImg(null)
       pipelineRef.current = null
       pipeline?.dispose()
       canvas.remove()
@@ -197,19 +220,47 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
     if (!ready) return
     if (frame.current !== null) cancelAnimationFrame(frame.current)
     // "Before" keeps the crop, so the two views line up
-    const shown = compare ? { ...defaultParams(), geometry: params.geometry } : params
+    const shown = compare
+      ? { ...defaultParams(), geometry: params.geometry }
+      : hoverPreset && tool === 'presets'
+        ? applyPreset(params, hoverPreset)
+        : params
     frame.current = requestAnimationFrame(() => {
       frame.current = null
       pipelineRef.current?.render(shown, { fullFrame: cropping, preview: compare ? null : preview })
     })
     // The histogram needs a GPU read-back, so it follows the edits a moment later, not every frame
     if (compare) return
+    // This render also draws the canvas, so it draws what is shown (a hovered preset too); the
+    // curve editor's histogram keeps following the photo's own edits only
     const t = window.setTimeout(() => {
-      const h = pipelineRef.current?.render(params, { histogramAfter: 'tone', fullFrame: cropping })
-      if (h) setHistogram(h)
+      const h = pipelineRef.current?.render(shown, { histogramAfter: 'tone', fullFrame: cropping, preview })
+      if (h && shown === params) setHistogram(h)
     }, HISTOGRAM_DELAY_MS)
     return () => clearTimeout(t)
-  }, [params, compare, ready, cropping, preview])
+  }, [params, compare, ready, cropping, preview, hoverPreset, tool])
+
+  // Any other change (a slider, undo, another preset) ends the Amount of the applied preset
+  useEffect(() => {
+    if (applied && params !== applied.result) setApplied(null)
+  }, [params, applied])
+
+  const presetThumbs = usePresetThumbs(sourceImg, params, presets.presets, tool === 'presets')
+
+  const applyFromPanel = (p: Preset): void => {
+    setHoverPreset(null)
+    const result = applyPreset(params, p)
+    commit(result, `Preset: ${p.name}`)
+    setApplied({ preset: p, base: params, amount: 100, result })
+  }
+
+  const setPresetAmount = (amount: number, done: boolean): void => {
+    if (!applied) return
+    const result = applyPresetAmount(applied.base, applied.preset, amount / 100)
+    setApplied({ ...applied, amount, result })
+    if (done) commit(result, 'Preset Amount')
+    else set(result)
+  }
 
   const pickTool = useCallback(
     (next: Tool) => {
@@ -246,6 +297,8 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
       } else if (cropping && (e.key === 'Escape' || e.key === 'Enter')) {
         e.stopPropagation()
         setTool('edit')
+      } else if (e.key === 'Escape' && (isTyping(document.activeElement) || document.activeElement?.closest('.preset-form'))) {
+        // A text field and the preset form handle Esc themselves
       } else if (e.key === 'Escape') {
         e.stopPropagation()
         close()
@@ -258,7 +311,10 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
       } else if (e.key === 'V' && e.shiftKey && !e.metaKey && !e.ctrlKey && !isTyping(document.activeElement)) {
         e.stopPropagation()
         pickTool('history')
-      } else if (e.key === '\\' && !e.repeat) {
+      } else if (e.key === 'P' && e.shiftKey && !e.metaKey && !e.ctrlKey && !isTyping(document.activeElement)) {
+        e.stopPropagation()
+        pickTool('presets')
+      } else if (e.key === '\\' && !e.repeat && !isTyping(document.activeElement)) {
         e.stopPropagation()
         setCompare(true)
       }
@@ -716,6 +772,22 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
                 })}
               </Section>
             </>
+          )}
+
+          {tool === 'presets' && (
+            <Section title="Presets">
+              <PresetPanel
+                params={params}
+                presets={presets.presets}
+                refresh={presets.refresh}
+                onHover={setHoverPreset}
+                onApply={applyFromPanel}
+                thumbs={presetThumbs}
+                applied={applied && { id: applied.preset.id, name: applied.preset.name, amount: applied.amount }}
+                onAmount={setPresetAmount}
+              />
+              {presets.error && <p className="error-text small">{presets.error}</p>}
+            </Section>
           )}
 
           {/* Always rendered: a floating History stays on screen whichever tool is open */}

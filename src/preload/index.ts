@@ -46,7 +46,14 @@ const api: DarkroomApi = {
     const listener = (_e: IpcRendererEvent, cmd: ZoomCommand): void => cb(cmd)
     ipcRenderer.on('view:zoom', listener)
     return () => ipcRenderer.removeListener('view:zoom', listener)
-  }
+  },
+  listPresets: () => ipcRenderer.invoke('presets:list'),
+  savePreset: (name, groups, params) => ipcRenderer.invoke('presets:save', name, groups, params),
+  renamePreset: (id, name) => ipcRenderer.invoke('presets:rename', id, name),
+  deletePreset: (id) => ipcRenderer.invoke('presets:delete', id),
+  importPresets: () => ipcRenderer.invoke('presets:import'),
+  revealPresets: () => ipcRenderer.invoke('presets:reveal'),
+  applyPreset: (id, paths) => ipcRenderer.invoke('presets:apply', id, paths)
 }
 
 contextBridge.exposeInMainWorld('api', api)

@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
+import { defaultParams } from '../../shared/edits'
+import type { Preset } from '../../shared/presets'
 import type { FolderEntry, FolderListing, MoveResult } from '../../shared/types'
 import Grid from './components/Grid'
 import { LabelChips, LabelPopover } from './components/Labels'
@@ -16,7 +18,7 @@ interface LabelTarget {
 
 interface MoveNotice {
   text: string
-  /** Moves the photos back to the folder they came from */
+  /** Undoes the action: moves the photos back, or puts back the edits a preset replaced */
   undo?(): void
 }
 
@@ -110,6 +112,24 @@ export default function App(): React.JSX.Element {
     []
   )
   const goTo = (dir: string): void => void load(() => window.api.listFolder(dir))
+
+  // Batch apply from the grid; Undo writes back what each photo had before
+  const applyPresetTo = async (paths: string[], preset: Preset): Promise<void> => {
+    try {
+      const done = await window.api.applyPreset(preset.id, paths)
+      done.forEach((d) => markEdited(d.path, d.edited))
+      setNotice({
+        text: `Applied “${preset.name}” to ${photos(done.length)}`,
+        undo: () =>
+          void (async () => {
+            setNotice(null)
+            for (const d of done) markEdited(d.path, await window.api.saveEdit(d.path, d.before ?? defaultParams()))
+          })().catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
+      })
+    } catch (err) {
+      setError(err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(err))
+    }
+  }
 
   // Photos are only dragged out of the folder on screen, so that is where Undo puts them back
   const moveFiles = async (paths: string[], dest: string, undoTo?: string): Promise<void> => {
@@ -244,6 +264,7 @@ export default function App(): React.JSX.Element {
           onOpenFile={setOpenIndex}
           onEditLabels={editLabels}
           onMoveFiles={dropOnFolder}
+          onApplyPreset={(paths, preset) => void applyPresetTo(paths, preset)}
         />
       ) : (
         ready && (

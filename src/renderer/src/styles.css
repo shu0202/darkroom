@@ -1463,3 +1463,199 @@ input[type='range']:focus-visible::-webkit-slider-thumb {
   min-height: 0;
   object-fit: contain;
 }
+
+/* Presets panel: point at a preset to see it on the photo, click to apply */
+.preset-list {
+  max-height: 340px;
+  overflow-y: auto;
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+}
+.preset-item {
+  position: relative;
+}
+.preset-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 3px 52px 3px 4px;
+  background: none;
+  border: none;
+  border-radius: 4px;
+  font-size: 12px;
+  text-align: left;
+}
+.preset-row:hover,
+.preset-row:focus-visible {
+  background: var(--tile);
+}
+.preset-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.preset-thumb {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  object-fit: cover;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: #0b0b0b;
+}
+.preset-item.applied .preset-row {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+/* Thumbnail view: like Lightroom's preset thumbnails, three per row */
+.preset-view {
+  margin-bottom: 8px;
+}
+.preset-list.grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  max-height: 420px;
+}
+.preset-list.grid .preset-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 4px;
+}
+.preset-list.grid .preset-thumb {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+}
+.preset-list.grid .preset-label {
+  text-align: center;
+  font-size: 11px;
+}
+.preset-list.grid .preset-actions {
+  top: 6px;
+  right: 6px;
+  transform: none;
+  background: rgba(0, 0, 0, 0.6);
+  border-radius: 4px;
+}
+.preset-amount {
+  margin: 4px 0 8px;
+}
+.preset-actions {
+  position: absolute;
+  top: 50%;
+  right: 2px;
+  display: flex;
+  transform: translateY(-50%);
+  visibility: hidden;
+}
+.preset-item:hover .preset-actions,
+.preset-actions:focus-within {
+  visibility: visible;
+}
+.preset-actions button.icon {
+  color: var(--muted);
+}
+.preset-actions button.icon:hover {
+  color: var(--text);
+}
+.preset-name-input,
+.preset-form input:not([type]) {
+  width: 100%;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--tile);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 5px 8px;
+}
+.preset-empty {
+  margin: 4px 0 10px;
+}
+.preset-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.preset-foot .spacer {
+  flex: 1;
+}
+.preset-foot button {
+  white-space: nowrap;
+}
+.preset-foot button.link {
+  padding: 4px;
+}
+.preset-form {
+  display: grid;
+  gap: 8px;
+}
+.preset-form fieldset {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.preset-form legend {
+  margin-bottom: 4px;
+  padding: 0;
+}
+.preset-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+  font-size: 12px;
+}
+.preset-check input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.preset-changed {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.preset-form p {
+  margin: 0;
+}
+
+/* Grid: shown while photos are selected */
+.selection-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 6px 6px 14px;
+  transform: translateX(-50%);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
+  white-space: nowrap;
+}
+.selection-bar select {
+  font: inherit;
+  color: var(--text);
+  background: var(--tile);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 6px;
+}
+/* Create Preset… across the panel; Import and Show Folder below it */
+.preset-foot.actions > button:first-child {
+  flex-basis: 100%;
+}

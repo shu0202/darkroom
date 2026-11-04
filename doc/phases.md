@@ -94,26 +94,30 @@ Estimate: 1–2 weeks.
 - [x] Copy EXIF into exports (**Include camera data** in the export dialog, on by default): make, model, lens, artist, copyright, date taken, shutter, aperture, ISO, focal length, exposure bias; Software = Darkroom; orientation normal; location (GPS) never copied. JPEG via sharp; 16-bit TIFF via `addTiffMeta` (libvips writes no EXIF into TIFF), which appends a new IFD0 + EXIF IFD and leaves the pixels untouched (`src/main/photoMeta.ts`)
 - [x] Viewer preview of edited photos at full resolution (render worker, from the full-size source, cached by the edit hash); thumbnails keep the faster 2560 px render
 - [x] Edit tab grouped like Lightroom's Edit panel: **Light** (+ Curve), **Color** (+ Color Mixer, Color Grading), **Effects**; Straighten / Vertical / Horizontal stay in the Crop tool only; Detail (sharpening, noise reduction) and Optics (lens profile) come with their tools
-- [ ] **Presets**
-  - [ ] Save a preset from selected groups (white balance, tone, color, …)
-  - [ ] Apply a preset (merge into the photo's edit JSON)
-  - [ ] Batch apply to selected photos in the grid
-  - [ ] Preset thumbnails on hover
-  - [ ] `version` field in each preset for later migration
+- [x] **Presets** (`src/shared/presets.ts`, `src/main/presets.ts`, `PresetPanel.tsx`)
+  - [x] **Presets** tool in the editor's tool rail (**⇧P**)
+  - [x] Save a preset from selected groups: **Create Preset…**, a name, and a checkbox per group (White Balance; Exposure, Contrast, Brightness; Highlights, Shadows, Whites, Blacks; Curve; Vibrance & Saturation; Color Mixer; Point Color; Color Grading; Grain & Vignette; Crop & Rotate). The groups this photo changes are checked at the start, except Crop & Rotate; a dot marks the changed groups. A preset with the same name is replaced
+  - [x] Apply a preset: click it. It replaces its groups in the photo's edits, keeps every other group, and is one undo step ("Preset: <name>")
+  - [x] Preview on hover: the photo shows the preset while the pointer is on its name, and goes back when the pointer leaves
+  - [x] Preset thumbnails (like Lightroom desktop): a small preview of the current photo with each preset, drawn by a second, small GPU pipeline from a 240 px copy of the source (`lib/presetThumbs.ts`), so the editor's canvas is not touched. They follow the photo's edits after a short pause. **Thumbnails** (three per row) or **List** (small thumbnail and name); the choice is remembered
+  - [x] **Amount** slider for the preset applied last, 0–200 (like Lightroom): 0 = the photo without the preset, 100 = the preset as saved, 200 = twice its change. Numbers move from the photo's value toward the preset's; curves are blended along their shape; color wheel hues take the short way round; crop and rotation are not blended. Values are clamped to their ranges. The slider goes away when anything else changes (another slider, Undo, another preset) (`applyPresetAmount` in `lib/presets.ts`)
+  - [x] Rename (double-click or ✎) and delete (×) a preset
+  - [x] Batch apply in the grid: ⌘-click or Shift-click photos, then **Apply Preset…** in the bar at the bottom. The notice has **Undo**, which writes back each photo's edits from before
+  - [x] Presets folder: one JSON file per preset in `<userData>/Presets` (macOS: `~/Library/Application Support/Darkroom/Presets`). **Import…** copies preset files in (a taken name gets a number); **Show Folder** opens it. Files added by hand show up the next time the panel opens; files that are not presets are skipped
+  - [x] `version` field in each preset for later migration; values are clamped like a sidecar's when read
+  - [ ] Later: preset groups, favorites and search; Amount for batch apply in the grid; import of Lightroom `.xmp` presets
 
-Example preset file:
+Example preset file (each group is stored whole, in the same shape as the sidecar):
 
 ```json
 {
-  "name": "Portra 400",
+  "name": "Bright Pop",
   "version": 1,
-  "groups": ["whiteBalance", "tone", "curves", "colorBalance"],
+  "app": "darkroom",
+  "groups": ["tone", "color"],
   "params": {
-    "temperature": 5600,
-    "tint": 4,
-    "exposure": 0.3,
-    "shadows": 15,
-    "colorBalance": { "shadows": [0.02, 0, -0.03], "highlights": [0.03, 0.01, 0] }
+    "tone": { "exposure": 1, "contrast": 0, "brightness": 0 },
+    "color": { "saturation": 40, "vibrance": 0 }
   }
 }
 ```

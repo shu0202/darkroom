@@ -1,3 +1,4 @@
+import fs from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'electron'
@@ -10,6 +11,7 @@ import { allLabels, setLabels } from './labels'
 import { listFolder } from './library'
 import { buildMenu } from './menu'
 import { moveFiles } from './move'
+import { applyPresetToFiles, deletePreset, importPresets, listPresets, presetsDir, renamePreset, savePreset } from './presets'
 import { loadSettings, saveSettings } from './settings'
 import { registerRenderWorker } from './renderWorker'
 import { loadEdit, saveEdit } from './sidecar'
@@ -226,6 +228,24 @@ function registerIpc(): void {
   })
   ipcMain.handle('export:reveal', (_e, file: unknown) => {
     if (wasExported(file)) shell.showItemInFolder(file)
+  })
+  ipcMain.handle('presets:list', () => listPresets())
+  ipcMain.handle('presets:save', (_e, name: unknown, groups: unknown, params: unknown) => savePreset(name, groups, params))
+  ipcMain.handle('presets:rename', (_e, id: unknown, name: unknown) => renamePreset(id, name))
+  ipcMain.handle('presets:delete', (_e, id: unknown) => deletePreset(id))
+  ipcMain.handle('presets:apply', (_e, id: unknown, files: unknown) => applyPresetToFiles(id, files))
+  ipcMain.handle('presets:import', async () => {
+    const opts: Electron.OpenDialogOptions = {
+      title: 'Import Presets',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Darkroom presets', extensions: ['json'] }]
+    }
+    const res = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+    return res.canceled || !res.filePaths.length ? null : importPresets(res.filePaths)
+  })
+  ipcMain.handle('presets:reveal', async () => {
+    await fs.mkdir(presetsDir(), { recursive: true })
+    await shell.openPath(presetsDir())
   })
 }
 

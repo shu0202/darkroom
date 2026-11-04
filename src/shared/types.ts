@@ -1,4 +1,5 @@
-import type { EditParams } from './edits'
+import type { EditGroup, EditParams } from './edits'
+import type { Preset } from './presets'
 
 // 'native' = Chromium decodes it directly; 'tiff' and 'raw' go through the main process
 export type MediaKind = 'native' | 'tiff' | 'raw'
@@ -153,4 +154,23 @@ export interface DarkroomApi {
   onFolderClosed(cb: () => void): () => void
   /** The zoom items in the View menu. Returns an unsubscribe function. */
   onZoom(cb: (cmd: ZoomCommand) => void): () => void
+  /** Every preset in the presets folder, by name */
+  listPresets(): Promise<Preset[]>
+  /** Saves the chosen groups of `params` as a preset; a preset with the same name is replaced */
+  savePreset(name: string, groups: EditGroup[], params: EditParams): Promise<Preset>
+  renamePreset(id: string, name: string): Promise<Preset>
+  deletePreset(id: string): Promise<void>
+  /** Picks preset files in a dialog and copies them into the presets folder; null when cancelled */
+  importPresets(): Promise<{ imported: number; skipped: number } | null>
+  /** Opens the presets folder in Finder / Explorer */
+  revealPresets(): Promise<void>
+  /** Applies a preset to the saved edits of each photo */
+  applyPreset(id: string, paths: string[]): Promise<PresetApplied[]>
+}
+
+/** One photo a preset was applied to, with its edits from before (null = it had none) */
+export interface PresetApplied {
+  path: string
+  edited: boolean
+  before: EditParams | null
 }
