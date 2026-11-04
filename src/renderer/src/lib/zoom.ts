@@ -36,7 +36,7 @@ export interface PanZoom {
 /** Zoom and pan like macOS Preview: pinch or ⌘-scroll to zoom, scroll or drag to pan, double-click to toggle. */
 export function usePanZoom(
   stage: React.RefObject<HTMLElement | null>,
-  img: React.RefObject<HTMLImageElement | null>,
+  img: React.RefObject<HTMLImageElement | HTMLCanvasElement | null>,
   resetKey: string
 ): PanZoom {
   const [view, setView] = useState<View>(FIT)
@@ -53,7 +53,8 @@ export function usePanZoom(
     const el = img.current
     const st = stage.current
     if (!el || !st || !el.offsetWidth) return null
-    return { w: el.offsetWidth, h: el.offsetHeight, W: st.clientWidth, H: st.clientHeight, nat: el.naturalWidth }
+    const nat = el instanceof HTMLCanvasElement ? el.width : el.naturalWidth
+    return { w: el.offsetWidth, h: el.offsetHeight, W: st.clientWidth, H: st.clientHeight, nat }
   }, [img, stage])
 
   const maxScale = useCallback((): number => {

@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
+import type { Preset } from '../../../shared/presets'
 import type { FolderEntry, FolderListing, MediaEntry } from '../../../shared/types'
 import { startFileDrag, useFolderDrop } from '../lib/drag'
 import { thumbUrl } from '../lib/format'
+import { usePresets } from '../lib/presets'
 import { stockFor } from '../lib/stocks'
 import FilmArt from './FilmBox'
 import { LabelChips } from './Labels'
@@ -15,6 +17,8 @@ interface Props {
   onOpenFile(index: number): void
   onEditLabels(folder: FolderEntry, at: { x: number; y: number }): void
   onMoveFiles(paths: string[], dest: string): void
+  /** Applies a preset to the saved edits of the selected photos */
+  onApplyPreset(paths: string[], preset: Preset): void
 }
 
 export default function Grid({
@@ -23,7 +27,8 @@ export default function Grid({
   onOpenFolder,
   onOpenFile,
   onEditLabels,
-  onMoveFiles
+  onMoveFiles,
+  onApplyPreset
 }: Props): React.JSX.Element {
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   const [anchor, setAnchor] = useState<number | null>(null)
@@ -69,8 +74,17 @@ export default function Grid({
     setDragging(new Set(paths))
   }
 
+  const selectedPaths = listing.files.filter((f) => selected.has(f.path)).map((f) => f.path)
+
   return (
     <main className="grid" style={{ '--thumb': `${size}px` } as React.CSSProperties}>
+      {selectedPaths.length > 0 && (
+        <SelectionBar
+          count={selectedPaths.length}
+          onApply={(preset) => onApplyPreset(selectedPaths, preset)}
+          onClear={() => setSelected(new Set())}
+        />
+      )}
       {listing.folders.map((f) => {
         const stock = stockFor(f.labels)
         return (
@@ -115,11 +129,49 @@ export default function Grid({
           <div className="frame">
             <Thumb file={f} />
             {f.kind === 'raw' && <span className="badge">{f.ext.toUpperCase()}</span>}
+            {f.edited && (
+              <span className="badge edited" title="Edited">
+                ✎
+              </span>
+            )}
           </div>
           <span className="name">{f.name}</span>
         </button>
       ))}
     </main>
+  )
+}
+
+/** Shown while photos are selected: apply a preset to all of them at once */
+function SelectionBar({ count, onApply, onClear }: { count: number; onApply(p: Preset): void; onClear(): void }): React.JSX.Element {
+  const { presets } = usePresets()
+  return (
+    <div className="selection-bar" role="toolbar" aria-label="Selected photos">
+      <span>
+        {count} photo{count === 1 ? '' : 's'} selected
+      </span>
+      <select
+        value=""
+        disabled={!presets.length}
+        aria-label="Apply a preset to the selected photos"
+        onChange={(e) => {
+          const preset = presets.find((p) => p.id === e.target.value)
+          if (preset) onApply(preset)
+        }}
+      >
+        <option value="" disabled>
+          {presets.length ? 'Apply Preset…' : 'No presets yet'}
+        </option>
+        {presets.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name}
+          </option>
+        ))}
+      </select>
+      <button className="icon" aria-label="Clear the selection" title="Clear the selection (Esc)" onClick={onClear}>
+        ×
+      </button>
+    </div>
   )
 }
 

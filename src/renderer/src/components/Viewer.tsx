@@ -2,21 +2,22 @@ import { useEffect, useRef, useState } from 'react'
 import type { MediaEntry, PhotoMeta } from '../../../shared/types'
 import { formatBytes, formatShutter, previewUrl, thumbUrl } from '../lib/format'
 import { usePanZoom } from '../lib/zoom'
-
-const mod = navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl'
+import ExportDialog from './ExportDialog'
 
 interface Props {
   files: MediaEntry[]
   index: number
   onIndex(index: number): void
   onClose(): void
+  onEdit(): void
 }
 
-export default function Viewer({ files, index, onIndex, onClose }: Props): React.JSX.Element {
+export default function Viewer({ files, index, onIndex, onClose, onEdit }: Props): React.JSX.Element {
   const file = files[index]
   const [loaded, setLoaded] = useState(false)
   const [failed, setFailed] = useState(false)
   const [meta, setMeta] = useState<PhotoMeta | null>(null)
+  const [exporting, setExporting] = useState(false)
   const stageRef = useRef<HTMLDivElement>(null)
   const imgRef = useRef<HTMLImageElement>(null)
   const zoom = usePanZoom(stageRef, imgRef, file.path)
@@ -39,13 +40,19 @@ export default function Viewer({ files, index, onIndex, onClose }: Props): React
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose()
+      // The export dialog handles its own keys
+      if (exporting) return
+      if ((e.key === 'e' || e.key === 'E') && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault()
+        setExporting(true)
+      } else if (e.key === 'Escape') onClose()
+      else if ((e.key === 'e' || e.key === 'E') && !e.metaKey && !e.ctrlKey) onEdit()
       else if (e.key === 'ArrowRight' && index < files.length - 1) onIndex(index + 1)
       else if (e.key === 'ArrowLeft' && index > 0) onIndex(index - 1)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [index, files.length, onIndex, onClose])
+  }, [index, files.length, onIndex, onClose, onEdit, exporting])
 
   // Warm the cache for the next photo so arrow keys feel instant
   const next = files[index + 1]
@@ -124,15 +131,18 @@ export default function Viewer({ files, index, onIndex, onClose }: Props): React
       <aside className="info">
         <div className="info-head">
           <h2 title={file.name}>{file.name}</h2>
+          <button className="primary" onClick={onEdit} title="Edit this photo (E)">
+            Edit
+          </button>
+          <button onClick={() => setExporting(true)} title={`Export (${navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl+'}E)`}>
+            Export…
+          </button>
           <button className="icon" onClick={onClose} aria-label="Close">
             ✕
           </button>
         </div>
         <p className="muted small">
-          {index + 1} of {files.length} · ← → to browse, Esc to close
-        </p>
-        <p className="muted small">
-          Pinch or {mod}+ / {mod}− to zoom · drag or scroll to pan · double-click for actual size
+          {index + 1} of {files.length}
         </p>
         <dl>
           {rows
@@ -153,6 +163,7 @@ export default function Viewer({ files, index, onIndex, onClose }: Props): React
           </button>
         </div>
       </aside>
+      {exporting && <ExportDialog file={file} onClose={() => setExporting(false)} />}
     </div>
   )
 }

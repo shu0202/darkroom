@@ -4,6 +4,7 @@ import type { FolderEntry, FolderListing, MediaEntry } from '../shared/types'
 import { assertAllowed, rootFor } from './access'
 import { extOf, kindOf } from './formats'
 import { loadLabels } from './labels'
+import { SIDECAR_SUFFIX } from './sidecar'
 
 const byName = (a: { name: string }, b: { name: string }): number =>
   a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
@@ -13,6 +14,7 @@ export async function listFolder(dir: unknown): Promise<FolderListing> {
   const root = rootFor(abs)!
   const dirents = await fs.readdir(abs, { withFileTypes: true })
   const labels = await loadLabels()
+  const names = new Set(dirents.map((d) => d.name))
 
   const folders: FolderEntry[] = []
   const pending: Promise<MediaEntry | null>[] = []
@@ -28,9 +30,19 @@ export async function listFolder(dir: unknown): Promise<FolderListing> {
     const ext = extOf(d.name)
     const kind = kindOf(ext)
     if (!kind) continue
+    const edited = names.has(d.name + SIDECAR_SUFFIX)
     pending.push(
-      fs.stat(full).then(
-        (s) => ({ name: d.name, path: full, ext, kind, size: s.size, mtimeMs: s.mtimeMs }),
+      Promise.all([fs.stat(full), edited ? fs.stat(full + SIDECAR_SUFFIX).catch(() => null) : null]).then(
+        ([s, e]) => ({
+          name: d.name,
+          path: full,
+          ext,
+          kind,
+          size: s.size,
+          mtimeMs: s.mtimeMs,
+          edited,
+          editedAt: e ? Math.round(e.mtimeMs) : undefined
+        }),
         () => null
       )
     )

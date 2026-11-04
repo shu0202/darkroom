@@ -1,3 +1,6 @@
+import type { EditGroup, EditParams } from './edits'
+import type { Preset } from './presets'
+
 // 'native' = Chromium decodes it directly; 'tiff' and 'raw' go through the main process
 export type MediaKind = 'native' | 'tiff' | 'raw'
 
@@ -13,6 +16,10 @@ export interface MediaEntry {
   ext: string
   kind: MediaKind
   size: number
+  /** A `<photo>.edit.json` sidecar exists next to the file */
+  edited?: boolean
+  /** When the edits last changed (ms); part of thumbnail and preview URLs, so they reload after an edit */
+  editedAt?: number
   mtimeMs: number
 }
 
@@ -43,10 +50,72 @@ export interface PhotoMeta {
 /** View → Zoom In / Zoom Out / Actual Size / Zoom to Fit */
 export type ZoomCommand = 'in' | 'out' | 'actual' | 'fit'
 
+/** Edit → Undo / Redo */
+export type HistoryCommand = 'undo' | 'redo'
+
 export interface MoveResult {
   moved: { from: string; to: string }[]
   /** Files that stayed where they were, for example because the name is already in the target folder */
   skipped: { path: string; reason: string }[]
+}
+
+/** A job for the hidden render worker window */
+export interface RenderJob {
+  id: number
+  /** 'preview' = JPEG at the source's size; 'export' = full-size RGB rows sent as chunks */
+  kind: 'preview' | 'export'
+  /** photo:// URL of the source image */
+  url: string
+  params: EditParams
+  /** Bits per channel of export chunks */
+  depth?: 8 | 16
+}
+
+/** Rows `y` … `y + rows − 1` (from the top) of an export, RGB, no padding */
+export interface RenderChunk {
+  y: number
+  rows: number
+  width: number
+  height: number
+  data: Uint8Array | Uint16Array
+}
+
+export interface RenderResult {
+  error?: string
+  /** Preview JPEG bytes */
+  data?: Uint8Array
+  /** Export size */
+  width?: number
+  height?: number
+}
+
+export interface ExportOptions {
+  /** jpeg / png = 8 bits per channel; png16 / tiff16 = 16 bits; pdf = one page with a JPEG of the photo */
+  format: 'jpeg' | 'png' | 'png16' | 'tiff16' | 'pdf'
+  /** JPEG quality (also the JPEG inside a PDF), 50–100 */
+  quality: number
+  /** Long edge in pixels, or null for full size */
+  longEdge: number | null
+  /** Folder to write to, or null for an "Exports" folder next to the photo */
+  folder: string | null
+  /** Copy the camera data (EXIF: camera, lens, date, exposure; never the location) */
+  metadata: boolean
+  /** A fixed canvas: the whole photo is centred on it, the space around it is white. Replaces longEdge. */
+  template: ExportTemplate
+}
+
+export type ExportTemplate = 'none' | 'instagram-portrait' | 'instagram-landscape'
+
+/** Canvas size of each template, in pixels */
+export const EXPORT_TEMPLATES: Record<Exclude<ExportTemplate, 'none'>, { label: string; width: number; height: number }> = {
+  'instagram-portrait': { label: 'Instagram portrait', width: 1080, height: 1350 },
+  'instagram-landscape': { label: 'Instagram landscape', width: 1080, height: 566 }
+}
+
+export interface ExportProgress {
+  path: string
+  /** 0–1 */
+  progress: number
 }
 
 export interface DarkroomApi {
@@ -60,10 +129,48 @@ export interface DarkroomApi {
   allLabels(): Promise<string[]>
   /** Moves photos into a folder. Never overwrites a file that is already there. */
   moveFiles(files: string[], dest: string): Promise<MoveResult>
+  /** The photo's sidecar edits, or null when it has none */
+  loadEdit(path: string): Promise<EditParams | null>
+  /** Saves the photo's sidecar edits. Default parameters remove the sidecar. Returns true when a sidecar exists. */
+  saveEdit(path: string, params: EditParams): Promise<boolean>
+  /** Renders the photo with its saved edits and writes the file. Returns the path of the new file. */
+  exportPhoto(path: string, options: ExportOptions): Promise<string>
+  /** Progress of running exports. Returns an unsubscribe function. */
+  onExportProgress(cb: (p: ExportProgress) => void): () => void
+  /** Folder picker for exports; null when cancelled */
+  chooseExportFolder(): Promise<string | null>
+  /** Shows a file that the app exported in Finder / Explorer */
+  revealExport(path: string): Promise<void>
+  /** Render worker window only */
+  onRenderJob(cb: (job: RenderJob) => void): () => void
+  renderReady(): void
+  renderChunk(id: number, chunk: RenderChunk): void
+  renderDone(id: number, result: RenderResult): void
+  /** Edit → Undo / Redo in the app menu. Returns an unsubscribe function. */
+  onHistory(cb: (cmd: HistoryCommand) => void): () => void
   /** File → Open Folder / Open Recent in the app menu. Returns an unsubscribe function. */
   onFolderOpened(cb: (listing: FolderListing) => void): () => void
   /** File → Close Folder in the app menu. Returns an unsubscribe function. */
   onFolderClosed(cb: () => void): () => void
   /** The zoom items in the View menu. Returns an unsubscribe function. */
   onZoom(cb: (cmd: ZoomCommand) => void): () => void
+  /** Every preset in the presets folder, by name */
+  listPresets(): Promise<Preset[]>
+  /** Saves the chosen groups of `params` as a preset; a preset with the same name is replaced */
+  savePreset(name: string, groups: EditGroup[], params: EditParams): Promise<Preset>
+  renamePreset(id: string, name: string): Promise<Preset>
+  deletePreset(id: string): Promise<void>
+  /** Picks preset files in a dialog and copies them into the presets folder; null when cancelled */
+  importPresets(): Promise<{ imported: number; skipped: number } | null>
+  /** Opens the presets folder in Finder / Explorer */
+  revealPresets(): Promise<void>
+  /** Applies a preset to the saved edits of each photo */
+  applyPreset(id: string, paths: string[]): Promise<PresetApplied[]>
+}
+
+/** One photo a preset was applied to, with its edits from before (null = it had none) */
+export interface PresetApplied {
+  path: string
+  edited: boolean
+  before: EditParams | null
 }

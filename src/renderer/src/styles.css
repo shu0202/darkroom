@@ -405,10 +405,6 @@ button.label-edit:hover {
   border: none;
   outline: none;
 }
-.popover .hint {
-  margin: 0;
-  font-size: 11px;
-}
 
 .tile.folder .frame.film {
   background: none;
@@ -464,4 +460,1202 @@ button.stock:hover {
 button.stock.selected {
   border-color: var(--accent);
   background: var(--tile);
+}
+
+/* Edit view */
+.badge.edited {
+  left: 6px;
+  right: auto;
+  background: var(--accent);
+  color: #fff;
+}
+
+.editor {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  background: #0b0b0b;
+}
+.editor-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.editor-bar h2 {
+  margin: 0 4px;
+  font-size: 14px;
+  max-width: 32ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.editor-bar .spacer {
+  flex: 1;
+}
+.editor-bar button.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+/* Icon-only bar buttons (undo / redo): same height as the text buttons */
+.editor-bar button.bar-icon {
+  display: grid;
+  place-items: center;
+  /* 16px icon + 11px padding + 2px border = the 29px of a text button */
+  padding: 5.5px 8px;
+  line-height: 0;
+  /* Plain arrows: no frame or fill; the transparent border keeps the 29px height */
+  background: none;
+  border-color: transparent;
+}
+.editor-bar button.bar-icon:hover:not(:disabled) {
+  border-color: transparent;
+  color: var(--accent);
+}
+.save-badge {
+  font-size: 12px;
+}
+.error-text {
+  color: var(--danger);
+}
+
+.editor-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr 300px 48px;
+}
+.edit-stage {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  /* Fixed tracks, so the canvas max-height: 100% has a height to resolve against (tall photos overflowed) */
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  padding: 24px;
+  overflow: hidden;
+}
+.edit-stage > * {
+  grid-area: 1 / 1;
+}
+.edit-canvas {
+  max-width: 100%;
+  max-height: 100%;
+  box-shadow: 0 2px 24px rgba(0, 0, 0, 0.6);
+}
+/* Zoom and pan only move and scale the canvas; the layout size stays the fit size */
+.edit-canvas {
+  transform-origin: center;
+  will-change: transform;
+}
+.edit-canvas.zoomed {
+  cursor: grab;
+}
+.edit-canvas.panning {
+  cursor: grabbing;
+}
+.edit-msg {
+  margin: 0;
+}
+.compare-tag {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.7);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.edit-panel {
+  overflow-y: auto;
+  padding: 4px 16px 16px;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+}
+.edit-section {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.edit-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.section-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 0;
+  background: none;
+  border: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+}
+.section-toggle svg {
+  color: var(--muted);
+}
+.section-toggle:hover {
+  color: #fff;
+}
+.section-toggle:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+.section-toggle svg {
+  flex: none;
+  transition: transform 0.15s ease;
+}
+.edit-section.closed .section-toggle svg {
+  transform: rotate(-90deg);
+}
+.edit-section h3 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text);
+}
+.edit-section-body {
+  padding: 2px 0 8px;
+}
+.edit-section-head button.small {
+  font-size: 11px;
+  color: var(--muted);
+}
+.edit-section-head button.small:hover {
+  color: var(--text);
+}
+.edit-section-head button.concealed {
+  visibility: hidden;
+}
+/* Sliders: grey track, white fill from --lo to --hi (0–1 fractions), filled white knob */
+input[type='range'] {
+  --thumb: 14px;
+  appearance: none;
+  height: 22px;
+  margin: 0;
+  background: none;
+  cursor: pointer;
+}
+input[type='range']:focus {
+  outline: none;
+}
+input[type='range']::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  --lo-x: calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--lo, 0));
+  --hi-x: calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--hi, 0));
+  background: linear-gradient(
+    90deg,
+    #4a4a4a var(--lo-x),
+    #e8e8e8 var(--lo-x) var(--hi-x),
+    #4a4a4a var(--hi-x)
+  );
+}
+/* The panel-colored halo makes the gap between knob and fill */
+input[type='range']::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--thumb);
+  height: var(--thumb);
+  margin-top: calc((4px - var(--thumb)) / 2);
+  border-radius: 50%;
+  background: #e8e8e8;
+  border: none;
+  box-shadow: 0 0 0 2px var(--panel);
+}
+input[type='range']:hover::-webkit-slider-thumb {
+  background: #fff;
+}
+input[type='range']:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 2px var(--panel), 0 0 0 3.5px var(--accent);
+}
+
+/* Edit view sliders: label row above, hollow ring knob */
+.slider {
+  display: block;
+  padding: 5px 0;
+}
+.slider-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+}
+.slider-value {
+  font-variant-numeric: tabular-nums;
+}
+.slider input[type='range'] {
+  --thumb: 16px;
+  display: block;
+  width: 100%;
+}
+.slider input.track-temp::-webkit-slider-runnable-track {
+  background: linear-gradient(90deg, #4c86e6, #d9d9d9, #e6a54c);
+}
+.slider input.track-tint::-webkit-slider-runnable-track {
+  background: linear-gradient(90deg, #5cc65c, #d9d9d9, #d65cd6);
+}
+.slider input.track-hue::-webkit-slider-runnable-track {
+  background: linear-gradient(90deg, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+}
+.slider input[type='range']::-webkit-slider-thumb {
+  background: var(--panel);
+  border: 2px solid #e8e8e8;
+}
+.slider input[type='range']:hover::-webkit-slider-thumb {
+  background: var(--panel);
+  border-color: #fff;
+}
+.slider input[type='range']:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 2px var(--panel);
+  border-color: var(--accent);
+}
+.wheel-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* Curve editor */
+.curve-editor {
+  display: grid;
+  gap: 6px;
+}
+.curve-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.curve-tabs .spacer {
+  flex: 1;
+}
+.curve-tab {
+  position: relative;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  background: none;
+}
+.curve-tab.active {
+  color: var(--channel);
+  border-color: var(--channel);
+}
+.curve-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--channel);
+}
+.curve-graph {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  background: #111;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  cursor: crosshair;
+  touch-action: none;
+}
+.curve-grid line {
+  stroke: #2a2a2a;
+  stroke-width: 1;
+}
+.curve-diagonal {
+  stroke: #3a3a3a;
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+.curve-line {
+  fill: none;
+  stroke-width: 2;
+}
+.curve-line.other {
+  stroke-width: 1;
+  opacity: 0.4;
+}
+.curve-point {
+  stroke: #111;
+  stroke-width: 1.5;
+  cursor: grab;
+}
+.curve-histogram path {
+  stroke: none;
+  mix-blend-mode: screen;
+}
+.curve-histogram .hist-r {
+  fill: rgba(255, 70, 70, 0.45);
+}
+.curve-histogram .hist-g {
+  fill: rgba(70, 220, 90, 0.45);
+}
+.curve-histogram .hist-b {
+  fill: rgba(80, 130, 255, 0.5);
+}
+
+/* History panel */
+.history-list {
+  position: relative;
+  max-height: 260px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.history-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 6px;
+  background: none;
+  border: none;
+  border-radius: 4px;
+  font-size: 12px;
+  text-align: left;
+}
+.history-row:hover {
+  background: var(--tile);
+}
+.history-row.step {
+  /* Lines up with the snapshot names: thumb width + gap */
+  padding-left: 42px;
+}
+.history-row.current {
+  background: #3a3a3a;
+  color: #fff;
+}
+.history-row.undone {
+  color: var(--muted);
+}
+.history-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.history-thumb {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  object-fit: cover;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: #0b0b0b;
+}
+.history-snap {
+  position: relative;
+}
+.history-snap .history-row {
+  padding-right: 28px;
+}
+.history-delete {
+  position: absolute;
+  top: 50%;
+  right: 2px;
+  transform: translateY(-50%);
+  color: var(--muted);
+  visibility: hidden;
+}
+.history-snap:hover .history-delete,
+.history-delete:focus-visible {
+  visibility: visible;
+}
+.history-delete:hover {
+  color: var(--text);
+}
+.history-divider {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--line);
+}
+.history-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 6px;
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.history-foot button.icon {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.history-foot button.icon:hover {
+  color: var(--text);
+}
+
+/* Sections that can be dragged out of the panel (History) */
+.edit-section-head.draggable {
+  cursor: grab;
+  user-select: none;
+}
+.edit-section-head .dock-button {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.edit-section-head .dock-button:hover {
+  color: var(--text);
+}
+.edit-section.floating {
+  position: absolute;
+  z-index: 5;
+  padding: 0 12px 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.55);
+}
+.edit-panel.dock-target {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+/* Crop tool */
+.crop-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 8px;
+}
+.crop-tools select {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  color: var(--text);
+  background: var(--tile);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px 6px;
+}
+.crop-tools button.icon {
+  border: 1px solid var(--line);
+  min-width: 32px;
+}
+.crop-tools button.icon.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.edit-stage > .crop-layer {
+  position: absolute;
+  z-index: 2;
+  /* No grid placement: a placed grid child would be positioned inside the stage padding */
+  grid-area: auto;
+}
+.crop-shade {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.crop-hole {
+  position: absolute;
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.6);
+}
+.crop-box {
+  position: absolute;
+  outline: 1px solid rgba(255, 255, 255, 0.9);
+  cursor: move;
+  touch-action: none;
+}
+.crop-thirds {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(90deg, transparent calc(33.333% - 0.5px), rgba(255, 255, 255, 0.35) calc(33.333% - 0.5px) calc(33.333% + 0.5px), transparent calc(33.333% + 0.5px) calc(66.666% - 0.5px), rgba(255, 255, 255, 0.35) calc(66.666% - 0.5px) calc(66.666% + 0.5px), transparent calc(66.666% + 0.5px)),
+    linear-gradient(180deg, transparent calc(33.333% - 0.5px), rgba(255, 255, 255, 0.35) calc(33.333% - 0.5px) calc(33.333% + 0.5px), transparent calc(33.333% + 0.5px) calc(66.666% - 0.5px), rgba(255, 255, 255, 0.35) calc(66.666% - 0.5px) calc(66.666% + 0.5px), transparent calc(66.666% + 0.5px));
+}
+.crop-handle {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  background: #fff;
+  border: 1px solid #333;
+  border-radius: 2px;
+  touch-action: none;
+}
+.crop-handle.nw { left: 0; top: 0; cursor: nwse-resize; }
+.crop-handle.n { left: 50%; top: 0; cursor: ns-resize; }
+.crop-handle.ne { left: 100%; top: 0; cursor: nesw-resize; }
+.crop-handle.e { left: 100%; top: 50%; cursor: ew-resize; }
+.crop-handle.se { left: 100%; top: 100%; cursor: nwse-resize; }
+.crop-handle.s { left: 50%; top: 100%; cursor: ns-resize; }
+.crop-handle.sw { left: 0; top: 100%; cursor: nesw-resize; }
+.crop-handle.w { left: 0; top: 50%; cursor: ew-resize; }
+
+/* Export dialog */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.55);
+}
+.export-dialog {
+  width: min(440px, calc(100vw - 32px));
+  padding: 20px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+.export-dialog h2 {
+  margin: 0 0 14px;
+  font-size: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.export-dialog fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.export-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.export-row > span:first-child {
+  width: 56px;
+  color: var(--muted);
+}
+.export-row select,
+.export-row input[type='range'] {
+  flex: 1;
+  min-width: 0;
+}
+.export-row select {
+  font: inherit;
+  color: var(--text);
+  background: var(--tile);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px 6px;
+}
+.export-value {
+  width: 28px;
+  text-align: right;
+}
+.export-folder {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.export-path {
+  word-break: break-all;
+}
+.export-progress {
+  height: 6px;
+  margin-top: 14px;
+  border-radius: 3px;
+  background: var(--tile);
+  overflow: hidden;
+}
+.export-progress > div {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.15s;
+}
+.export-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 18px;
+}
+.export-actions .spacer {
+  flex: 1;
+}
+
+/* Tool rail at the right edge, like Lightroom's tool strip */
+.edit-panel-title {
+  margin: 12px 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.tool-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 0;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+}
+.tool-rail .tool {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: 6px;
+  color: var(--muted);
+}
+.tool-rail .tool:hover {
+  color: var(--text);
+}
+.tool-rail .tool.active {
+  background: var(--tile);
+  color: #fff;
+}
+.tool-rail .tool:focus-visible {
+  outline: 1px solid var(--accent);
+}
+/* The tool has changes */
+.tool-dot {
+  position: absolute;
+  top: 50%;
+  right: -5px;
+  width: 4px;
+  height: 4px;
+  margin-top: -2px;
+  border-radius: 50%;
+  background: var(--text);
+}
+.float-note {
+  margin: 12px 0;
+  line-height: 1.5;
+}
+
+/* Color mixer */
+/* Row of color circles; the picked one has a ring, a dot under a circle = that color has changes */
+.mixer-swatches {
+  display: flex;
+  justify-content: space-between;
+  margin: 2px 0 8px;
+}
+.mixer-swatch {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--swatch);
+  box-shadow: 0 0 0 2px var(--panel);
+}
+.mixer-swatch:hover:not(:disabled) {
+  box-shadow: 0 0 0 2px var(--panel), 0 0 0 3px #666;
+}
+.mixer-swatch.active {
+  box-shadow: 0 0 0 2px var(--panel), 0 0 0 3.5px var(--text);
+}
+.mixer-swatch:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--panel), 0 0 0 3.5px var(--accent);
+}
+.mixer-dot {
+  position: absolute;
+  left: 50%;
+  bottom: -8px;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+/* A slider with its own gradient track (color mixer ranges) */
+.slider input.track-custom::-webkit-slider-runnable-track {
+  background: var(--track);
+}
+
+/* Color grading */
+.grade-views {
+  display: flex;
+  justify-content: space-between;
+  margin: 2px 0 10px;
+}
+.grade-view {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 28px;
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: 6px;
+  color: var(--muted);
+}
+.grade-view:hover {
+  color: var(--text);
+}
+.grade-view.active {
+  background: var(--tile);
+  color: #fff;
+}
+.grade-view .mixer-dot {
+  bottom: -5px;
+}
+.grade-3way {
+  display: grid;
+  gap: 6px;
+}
+.grade-3way > .grade-cell {
+  width: calc(50% - 6px);
+  justify-self: center;
+}
+.grade-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.grade-cell {
+  display: grid;
+  justify-items: center;
+  min-width: 0;
+}
+.grade-cell .slider {
+  width: 100%;
+}
+.grade-wheel {
+  position: relative;
+  flex: none;
+  border-radius: 50%;
+  touch-action: none;
+  cursor: crosshair;
+}
+/* Thin ring outside the disc: drag it to change only the hue */
+.grade-wheel::before {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border: 1px solid #3a3a3a;
+  border-radius: 50%;
+}
+.grade-wheel:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+.grade-disc {
+  position: absolute;
+  border-radius: 50%;
+}
+.grade-handle,
+.grade-ring-handle {
+  position: absolute;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.grade-handle {
+  width: 12px;
+  height: 12px;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+}
+.grade-ring-handle {
+  width: 6px;
+  height: 6px;
+  background: #e8e8e8;
+}
+.grade-exact {
+  justify-self: start;
+  margin-top: 2px;
+  font-size: 11px;
+}
+.grade-split {
+  margin-top: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.effect-group {
+  padding: 4px 0 8px;
+}
+
+/* Sub-groups inside an edit section (Curve, Color Mixer, Color Grading) */
+.sub-label {
+  margin: 4px 0 2px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.sub-section {
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+}
+.sub-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.sub-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  background: none;
+  border: none;
+  font-size: 12px;
+  font-weight: 600;
+}
+.sub-section.closed .sub-toggle svg {
+  transform: rotate(-90deg);
+}
+.sub-section-body {
+  padding-top: 4px;
+}
+
+/* Hover tooltip (src/renderer/src/lib/tooltip.ts) */
+.tooltip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1000;
+  max-width: 280px;
+  padding: 4px 8px;
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: nowrap;
+  color: var(--text);
+  background: #2c2c2c;
+  border: 1px solid #3a3a3a;
+  border-radius: 5px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.1s;
+}
+.tooltip.show {
+  opacity: 1;
+}
+
+/* Color Mixer mode tabs and Point Color */
+.mixer-mode {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.mixer-mode-tab {
+  position: relative;
+  flex: 1;
+  padding: 3px 6px;
+  font-size: 11px;
+  color: var(--muted);
+  background: none;
+}
+.mixer-mode-tab.active {
+  color: var(--text);
+  border-color: var(--accent);
+}
+.point-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.point-pick {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+.point-pick.active {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.point-swatch {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+}
+.point-swatch.active {
+  border-color: var(--text);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.point-hint {
+  margin: 4px 0 2px;
+}
+.point-remove {
+  margin-top: 4px;
+}
+.edit-stage.picking,
+.edit-stage.picking .edit-canvas {
+  cursor: crosshair;
+}
+
+/* Targeted adjustment row in the Color Mixer */
+.target-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.target-row select {
+  font: inherit;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--tile);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 3px 4px;
+}
+.target-tool {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+.target-tool.active {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.edit-stage.targeting,
+.edit-stage.targeting .edit-canvas {
+  cursor: ns-resize;
+}
+.export-check input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.export-check .export-check-label {
+  flex: 1;
+}
+.export-note {
+  margin: 0 0 0 66px;
+}
+
+/* Template preview: the export canvas (always white) with the photo centred on it */
+.export-template {
+  margin-left: 66px;
+}
+.export-template-canvas {
+  display: grid;
+  max-width: 100%;
+  max-height: 240px;
+  margin: 0 auto 0 0;
+  background: #fff;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.export-template-canvas img {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+
+/* Presets panel: point at a preset to see it on the photo, click to apply */
+.preset-list {
+  max-height: 340px;
+  overflow-y: auto;
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+}
+.preset-item {
+  position: relative;
+}
+.preset-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 3px 52px 3px 4px;
+  background: none;
+  border: none;
+  border-radius: 4px;
+  font-size: 12px;
+  text-align: left;
+}
+.preset-row:hover,
+.preset-row:focus-visible {
+  background: var(--tile);
+}
+.preset-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.preset-thumb {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  object-fit: cover;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: #0b0b0b;
+}
+.preset-item.applied .preset-row {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+/* Thumbnail view: like Lightroom's preset thumbnails, three per row */
+.preset-view {
+  margin-bottom: 8px;
+}
+.preset-list.grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  max-height: 420px;
+}
+.preset-list.grid .preset-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 4px;
+}
+.preset-list.grid .preset-thumb {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+}
+.preset-list.grid .preset-label {
+  text-align: center;
+  font-size: 11px;
+}
+.preset-list.grid .preset-actions {
+  top: 6px;
+  right: 6px;
+  transform: none;
+  background: rgba(0, 0, 0, 0.6);
+  border-radius: 4px;
+}
+.preset-amount {
+  margin: 4px 0 8px;
+}
+.preset-actions {
+  position: absolute;
+  top: 50%;
+  right: 2px;
+  display: flex;
+  transform: translateY(-50%);
+  visibility: hidden;
+}
+.preset-item:hover .preset-actions,
+.preset-actions:focus-within {
+  visibility: visible;
+}
+.preset-actions button.icon {
+  color: var(--muted);
+}
+.preset-actions button.icon:hover {
+  color: var(--text);
+}
+.preset-name-input,
+.preset-form input:not([type]) {
+  width: 100%;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--tile);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 5px 8px;
+}
+.preset-empty {
+  margin: 4px 0 10px;
+}
+.preset-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.preset-foot .spacer {
+  flex: 1;
+}
+.preset-foot button {
+  white-space: nowrap;
+}
+.preset-foot button.link {
+  padding: 4px;
+}
+.preset-form {
+  display: grid;
+  gap: 8px;
+}
+.preset-form fieldset {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.preset-form legend {
+  margin-bottom: 4px;
+  padding: 0;
+}
+.preset-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+  font-size: 12px;
+}
+.preset-check input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.preset-changed {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.preset-form p {
+  margin: 0;
+}
+
+/* Grid: shown while photos are selected */
+.selection-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 6px 6px 14px;
+  transform: translateX(-50%);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
+  white-space: nowrap;
+}
+.selection-bar select {
+  font: inherit;
+  color: var(--text);
+  background: var(--tile);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 6px;
+}
+/* Create Preset… across the panel; Import and Show Folder below it */
+.preset-foot.actions > button:first-child {
+  flex-basis: 100%;
 }

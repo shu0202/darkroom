@@ -6,8 +6,9 @@ import { orientation as readOrientation, parse as parseExif } from 'exifr'
 import sharp, { type Sharp } from 'sharp'
 import type { MediaKind, PhotoMeta } from '../shared/types'
 
-const THUMB_EDGE = 480
+export const THUMB_EDGE = 480
 const TIFF_PREVIEW_EDGE = 4096
+const PROXY_EDGE = 2560
 
 // RAW files are 20–100 MB each; cap how many we hold in memory at once
 const MAX_JOBS = 3
@@ -25,16 +26,17 @@ async function limited<T>(job: () => Promise<T>): Promise<T> {
   }
 }
 
-const cacheDir = (): string => path.join(app.getPath('userData'), 'cache')
+// Not 'cache': on case-insensitive disks (macOS, Windows) that is Chromium's own 'Cache' folder
+const cacheDir = (): string => path.join(app.getPath('userData'), 'PhotoCache')
 const inFlight = new Map<string, Promise<string>>()
 
-/** Returns a cached JPEG path, building it once per (file, mtime, size, variant). */
-async function cached(file: string, variant: string, build: () => Promise<Buffer>): Promise<string> {
+/** Returns a cached file path (JPEG unless `ext` says otherwise), built once per (file, mtime, size, variant). */
+export async function cached(file: string, variant: string, build: () => Promise<Buffer>, ext = 'jpg'): Promise<string> {
   const st = await fs.stat(file)
   const key = createHash('sha1')
     .update(`${file}|${st.mtimeMs}|${st.size}|${variant}`)
     .digest('hex')
-  const out = path.join(cacheDir(), key.slice(0, 2), `${key}.jpg`)
+  const out = path.join(cacheDir(), key.slice(0, 2), `${key}.${ext}`)
 
   const existing = inFlight.get(out)
   if (existing) return existing
@@ -151,6 +153,40 @@ export function getThumb(file: string, kind: MediaKind): Promise<string> {
       .resize(THUMB_EDGE, THUMB_EDGE, { fit: 'inside', withoutEnlargement: true })
       .jpeg({ quality: 82, mozjpeg: true })
       .toBuffer()
+  )
+}
+
+/**
+ * The image the editor works on: screen-sized so the GPU pipeline stays real-time.
+ * Full resolution is only for export. 4:4:4 chroma keeps color edges clean for color edits.
+ */
+export function getProxy(file: string, kind: MediaKind): Promise<string> {
+  return cached(file, `proxy${PROXY_EDGE}`, async () =>
+    (await sourceImage(file, kind))
+      .resize(PROXY_EDGE, PROXY_EDGE, { fit: 'inside', withoutEnlargement: true })
+      .jpeg({ quality: 95, chromaSubsampling: '4:4:4' })
+      .toBuffer()
+  )
+}
+
+/** Formats Chromium decodes itself, when the file has no EXIF rotation to apply */
+const DIRECT = new Set(['jpg', 'jpeg', 'png', 'webp', 'avif', 'gif', 'bmp'])
+
+/**
+ * The full-size, upright source for an export: the original file when the GPU can take it
+ * as is, otherwise a lossless PNG copy with the rotation applied (or the RAW's embedded JPEG).
+ */
+export async function getFullSource(file: string, kind: MediaKind): Promise<string> {
+  if (kind === 'raw') return (await getPreview(file, kind))!
+  if (kind === 'native') {
+    const { orientation = 1 } = await sharp(file).metadata()
+    if (orientation === 1 && DIRECT.has(path.extname(file).slice(1).toLowerCase())) return file
+  }
+  return cached(
+    file,
+    'full',
+    async () => sharp(file, { limitInputPixels: false }).rotate().png({ compressionLevel: 1 }).toBuffer(),
+    'png'
   )
 }
 

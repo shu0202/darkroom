@@ -46,34 +46,78 @@ Open items:
 
 Estimate: 1–2 weeks.
 
-- [ ] Edit view: photo canvas plus an adjustments panel
-- [ ] GPU pipeline: float textures in linear light, one shader pass per group
-- [ ] Sidecar JSON: load, save, reset, undo / redo
-- [ ] Adjustments: exposure, brightness, contrast, white balance (temperature / tint), saturation, vibrance
-- [ ] Color balance (shadows / midtones / highlights)
-- [ ] Crop, rotate, straighten, flip
-- [ ] Before / after compare
-- [ ] Export: full-resolution render on the GPU, encode JPEG or 16-bit TIFF with `sharp`
-- [ ] **Presets**
-  - [ ] Save a preset from selected groups (white balance, tone, color, …)
-  - [ ] Apply a preset (merge into the photo's edit JSON)
-  - [ ] Batch apply to selected photos in the grid
-  - [ ] Preset thumbnails on hover
-  - [ ] `version` field in each preset for later migration
+- [x] Edit view: photo canvas plus an adjustments panel (**Edit** button or **E** in the viewer, Esc to go back)
+- [x] GPU pipeline (`src/renderer/src/lib/gl`): WebGL2, sRGB source decoded to linear light, RGBA16F passes `develop → tone → color → output`
+- [x] Screen-sized proxy (`photo://proxy/`, 2560 px long edge, served with CORS for WebGL)
+- [x] Sidecar JSON (`<photo>.edit.json`, `version` field): autosave, atomic write, removed when all edits are reset
+- [x] Undo / redo (Edit menu, ⌘Z / ⇧⌘Z, buttons), reset per slider (double-click), per group and all
+- [x] Adjustments: exposure, brightness, contrast, white balance (temperature / tint, Bradford adaptation), saturation, vibrance
+- [x] Color balance (shadows / midtones / highlights: hue + amount) — now Color Grading with wheels, see below
+- [x] Tone curves: RGB master + red / green / blue, monotone cubic spline, 1024-entry GPU lookup table (`curves` pass after `tone`)
+- [x] R / G / B histogram behind the curve editor (input of the curves pass, counted on the GPU, updates 120 ms after the last change)
+- [x] Before / after compare (hold **\\** or the **Before** button)
+- [x] Edited badge in the grid; sidecars move together with their photos
+- [x] Thumbnails and the viewer show the edited result: a hidden render-worker window runs the same GPU pipeline; results are cached by a hash of the edits (`src/main/edited.ts`, `src/main/renderWorker.ts`)
+- [x] Crop (free / original / 1:1 / 5:4 / 4:3 / 3:2 / 16:9, portrait swap), rotate 90°, straighten ±45°, Vertical / Horizontal perspective (keystone, like Apple Photos; 3D tilt of the photo plane, ±25° at ±100) — one warp matrix in the output pass with auto-zoom, so no empty corners show, flip — **C** opens the crop tool
+- [x] Export (**⌘E** in the viewer or editor): full-resolution GPU render, JPEG, PNG, 16-bit PNG, 16-bit TIFF or PDF (one page, JPEG inside, sRGB profile, page size at 300 ppi; `src/main/pdf.ts`) with an sRGB profile, optional long-edge size, to `Exports/` next to the photo or a chosen folder; never overwrites
+  - [x] Export templates (**Template** in the export dialog): Instagram portrait 1080 × 1350 (4:5) and Instagram landscape 1080 × 566 (1.91:1). The whole photo is scaled to fit, centred and never cropped; the space around it is pure white. A preview in the dialog shows the result (in the editor it uses the live canvas, so unsaved edits show too). A template replaces the long-edge size (`EXPORT_TEMPLATES` in `src/shared/types.ts`)
+- [x] Tool rail at the right edge, like Lightroom's tool strip: **Edit** (E), **Crop & Rotate** (C), **History** (⇧V); a dot shows the tools that have changes
+- [x] **Light: Highlights, Shadows, Whites, Blacks** (high priority) — read [light-sliders.md](light-sliders.md) first (global vs edge-aware, what Lightroom does, implementation notes)
+  - [x] Four sliders, −100 … +100, in the Light section after Contrast
+  - [x] Global for now: smooth luminance weights per range (no blur), in the `tone` pass after exposure / contrast; Whites / Blacks move the end points, Highlights / Shadows bend the upper / lower range
+  - [x] Scale all channels by the same factor, so hues do not shift (as contrast does now); tested monotonic with all four at ±100
+  - [ ] Phase 4 replaces the Highlights / Shadows weights with the edge-aware filter; the sliders and sidecar values stay the same
+- [x] **Color mixer (HSL)** (high priority)
+  - [x] 8 color ranges: red, orange, yellow, green, aqua, blue, purple, magenta
+  - [x] Hue, Saturation and Luminance per range, −100 … +100 (now shown as color circles, see below)
+  - [x] GPU: smooth hue weights (overlapping ranges, no hard edges), in the `color` pass; low-saturation pixels get less change, so greys stay grey
+- [x] **Grain and vignette** (high priority)
+  - [x] Grain: Amount, Size, Roughness; luminance-weighted (strongest in midtones), fixed seed per photo, so the grain does not change between renders
+  - [x] Grain scales with the output size, so a proxy, a thumbnail and a full-resolution export look the same
+  - [x] Vignette: Amount (−100 … +100), Midpoint, Feather, Roundness; follows the crop (post-crop vignette), applied in linear light
+  - [x] New Effects section in the Edit tool. Grain and vignette run in the `output` pass (not a new pass): the vignette must follow the crop, and the grain must be in output pixels; both need the output coordinates that only that pass has
+- [x] Sidecar: new groups `light`, `colorMixer`, `effects` (old sidecars load with defaults); history labels and Reset for each group
+- [x] **Less wordy color UI, like Lightroom** — see [color-ux.md](color-ux.md)
+  - [x] Color Mixer: a row of 8 color circles (dot = changed, double-click = reset) + 3 sliders (Hue, Saturation, Luminance) for the selected color, in place of the H / S / L tabs and 8 sliders; no sidecar or shader change (`ColorMixer.tsx`)
+  - [x] Color Grading: color wheels (handle angle = hue, distance = amount; outer ring = hue only), view switcher 3-Way / Shadows / Midtones / Highlights / Global; Shift / ⌘ / ⌥ modifiers, double-click reset, arrow keys; Hue / Saturation number sliders under a disclosure in the single views (`ColorGrading.tsx`)
+  - [x] Color Grading values: Luminance per wheel, Global wheel, Blending (50), Balance (0); old sidecars load with defaults. Shader: Balance = exponent on luminance, Blending < 50 narrows the range weights, > 50 mixes them toward 1; at 50 / 0 the weights are the same as before
+  - [x] **Point Color** (a second Color Mixer tab, like Lightroom): eyedropper picks up to 8 exact colors in the photo (it reads the image as it enters the `color` pass, mapped through crop / rotation); per color Hue / Saturation / Luminance shift and Range; soft weights by distance in hue, saturation and lightness (greys match by saturation and lightness only); sidecar group `pointColor`
+  - [x] **⌥-drag range preview**: hold ⌥ while you press or drag a Mixer or Point Color slider → the photo turns grey except the pixels that color affects (shader flag in the `color` pass, same weights as the edit)
+  - [x] **Targeted adjustment** (target button in the Mixer, with Hue / Saturation / Luminance): drag up / down on the photo; the one or two mixer ranges of the color under the pointer change by their weights, and that color's circle gets selected; Esc turns it off
+- [x] Edit view UI
+  - [x] Zoom and pan the photo in the editor, like the viewer (⌘+ / ⌘− / ⌘0 / ⌘9, drag, scroll)
+  - [x] Collapsible sections and sub-groups; the open / closed state is kept per viewer (`localStorage`)
+  - [x] History panel (⇧V): every step by name, click to go back to any step, the original photo, snapshots for this session; the panel can float over the editor
+  - [x] Editor bar: Back, Undo and Redo are frameless arrow icons; Before, Export… and Reset all are text buttons
+  - [x] Hover tooltips for every icon (shared `tooltip.ts`, 0.35 s, shows the shortcut, e.g. `Undo (⌘Z)`); `data-no-tip` turns it off (color grading wheels)
+- [x] Thumbnail cache moved to `PhotoCache/` in the user-data folder (`cache/` was the same folder as Chromium's `Cache/` on case-insensitive disks)
+- [x] Copy EXIF into exports (**Include camera data** in the export dialog, on by default): make, model, lens, artist, copyright, date taken, shutter, aperture, ISO, focal length, exposure bias; Software = Darkroom; orientation normal; location (GPS) never copied. JPEG via sharp; 16-bit TIFF via `addTiffMeta` (libvips writes no EXIF into TIFF), which appends a new IFD0 + EXIF IFD and leaves the pixels untouched (`src/main/photoMeta.ts`)
+- [x] Viewer preview of edited photos at full resolution (render worker, from the full-size source, cached by the edit hash); thumbnails keep the faster 2560 px render
+- [x] Edit tab grouped like Lightroom's Edit panel: **Light** (+ Curve), **Color** (+ Color Mixer, Color Grading), **Effects**; Straighten / Vertical / Horizontal stay in the Crop tool only; Detail (sharpening, noise reduction) and Optics (lens profile) come with their tools
+- [x] **Presets** (`src/shared/presets.ts`, `src/main/presets.ts`, `PresetPanel.tsx`)
+  - [x] **Presets** tool in the editor's tool rail (**⇧P**)
+  - [x] Save a preset from selected groups: **Create Preset…**, a name, and a checkbox per group (White Balance; Exposure, Contrast, Brightness; Highlights, Shadows, Whites, Blacks; Curve; Vibrance & Saturation; Color Mixer; Point Color; Color Grading; Grain & Vignette; Crop & Rotate). The groups this photo changes are checked at the start, except Crop & Rotate; a dot marks the changed groups. A preset with the same name is replaced
+  - [x] Apply a preset: click it. It replaces its groups in the photo's edits, keeps every other group, and is one undo step ("Preset: <name>")
+  - [x] Preview on hover: the photo shows the preset while the pointer is on its name, and goes back when the pointer leaves
+  - [x] Preset thumbnails (like Lightroom desktop): a small preview of the current photo with each preset, drawn by a second, small GPU pipeline from a 240 px copy of the source (`lib/presetThumbs.ts`), so the editor's canvas is not touched. They follow the photo's edits after a short pause. **Thumbnails** (three per row) or **List** (small thumbnail and name); the choice is remembered
+  - [x] **Amount** slider for the preset applied last, 0–200 (like Lightroom): 0 = the photo without the preset, 100 = the preset as saved, 200 = twice its change. Numbers move from the photo's value toward the preset's; curves are blended along their shape; color wheel hues take the short way round; crop and rotation are not blended. Values are clamped to their ranges. The slider goes away when anything else changes (another slider, Undo, another preset) (`applyPresetAmount` in `lib/presets.ts`)
+  - [x] Rename (double-click or ✎) and delete (×) a preset
+  - [x] Batch apply in the grid: ⌘-click or Shift-click photos, then **Apply Preset…** in the bar at the bottom. The notice has **Undo**, which writes back each photo's edits from before
+  - [x] Presets folder: one JSON file per preset in `<userData>/Presets` (macOS: `~/Library/Application Support/Darkroom/Presets`). **Import…** copies preset files in (a taken name gets a number); **Show Folder** opens it. Files added by hand show up the next time the panel opens; files that are not presets are skipped
+  - [x] `version` field in each preset for later migration; values are clamped like a sidecar's when read
+  - [ ] Later: preset groups, favorites and search; Amount for batch apply in the grid; import of Lightroom `.xmp` presets
 
-Example preset file:
+Example preset file (each group is stored whole, in the same shape as the sidecar):
 
 ```json
 {
-  "name": "Portra 400",
+  "name": "Bright Pop",
   "version": 1,
-  "groups": ["whiteBalance", "tone", "colorBalance"],
+  "app": "darkroom",
+  "groups": ["tone", "color"],
   "params": {
-    "temperature": 5600,
-    "tint": 4,
-    "exposure": 0.3,
-    "shadows": 15,
-    "colorBalance": { "shadows": [0.02, 0, -0.03], "highlights": [0.03, 0.01, 0] }
+    "tone": { "exposure": 1, "contrast": 0, "brightness": 0 },
+    "color": { "saturation": 40, "vibrance": 0 }
   }
 }
 ```
@@ -92,21 +136,59 @@ Estimate: about 1 week.
 
 ## Phase 4 — Local and film tools
 
-Estimate: 2–4 weeks.
+Estimate: 3–6 weeks.
 
-- [ ] Shadows / highlights with an edge-aware filter (guided or bilateral) to prevent halos
-- [ ] Negative → positive: film-base sample, orange mask removal, per-channel levels, tone curve
+- [ ] Shadows / highlights with an edge-aware filter (guided or bilateral) to prevent halos (upgrades the global phase 2 sliders; see [light-sliders.md](light-sliders.md) for methods and rules)
+- [ ] **Film negative conversion** (like Negative Lab Pro). Estimate: 1–2 weeks. Best on RAW camera scans (needs phase 3 linear data).
+  - [ ] Film type: color negative, B&W negative, slide (positive)
+  - [ ] Film base: click the clear film border (or auto-detect it) to sample the orange mask; divide it out per channel
+  - [ ] Inversion in linear light, per channel, then auto black / white points per channel (with clipping control)
+  - [ ] Ignore the frame border and sprocket holes when the app measures levels (crop or an analysis area)
+  - [ ] Tone profiles: neutral, lab-scanner styles (Frontier-like, Noritsu-like), linear for flat output
+  - [ ] Color controls after inversion: temperature / tint, and shadow / highlight color
+  - [ ] Roll sync: one film base and one set of levels for all frames of a roll (a folder), so colors match frame to frame
+  - [ ] Film stock label (`Portra 400`, `Vision3 500T`, …) picks a starting profile
+  - [ ] Runs as the first pass of the pipeline, before white balance and tone, so all other tools work on the positive image
+  - [ ] Sidecar group `negative` (type, base color, levels, profile); roll settings in a per-folder file
 - [ ] Masks: brush, linear gradient, radial gradient
 - [ ] Each mask has its own set of adjustments
 - [ ] Lightroom `.xmp` / `.lrtemplate` preset import (approximate mapping)
 
-## Phase 5 — Denoise and AI masks
+## Phase 5 — Calibration
 
-Estimate: open-ended.
+Tune the phase 3 and phase 4 tools against reference photos before new tools are added on top of them.
+
+- [ ] **Highlights / Shadows strength** (edge-aware filter)
+  - [ ] Tune the base-layer curve so that ±50 and ±100 give about the same overall brightness change as the phase 2 global version; only the kept texture is different
+  - [ ] Old sidecars: decide if strong Shadows / Highlights may look different, or add a `process` field and keep the global path for old files (see [light-sliders.md](light-sliders.md))
+- [ ] **Filter radius and halos**
+  - [ ] Radius as a fraction of the long edge (start at 1–3 %); compare proxy, thumbnail and full-resolution export side by side
+  - [ ] Tune the edge threshold (guided filter epsilon) on halo test photos: dark building or tree against bright sky, backlit portrait, window in a dark room
+- [ ] **Export cost**: measure GPU memory and render time at full resolution on a large file (for example 60 MP); render in tiles if necessary
+- [ ] **Render cache**: increase `RENDER_VERSION` in `src/main/edited.ts` after each change that alters the output without a change to the edit values, or the cached thumbnails and viewer previews stay old
+- [ ] **Film negative conversion**
+  - [ ] Tone profiles (neutral, Frontier-like, Noritsu-like, linear) against reference scans
+  - [ ] Auto black / white points: clipping default and analysis area (no frame border or sprocket holes)
+  - [ ] Starting values for each film stock label
+  - [ ] Check white balance, Color Grading, Color Mixer and Point Color ranges on converted negatives
+- [ ] **Masks**
+  - [ ] A fully-on mask gives the same result as the same global adjustment
+  - [ ] Brush and gradient feather scale with the long edge, so proxy and export look the same
+- [ ] **Lightroom preset import**: compare photos edited in both apps; adjust the scale per slider (exposure, Highlights / Shadows, HSL, grading)
+
+## Phase 6 — Denoise, AI masks and lens blur
+
+Estimate: open-ended. All AI tools share one `onnxruntime` setup (model download, cache, GPU / CPU choice).
 
 - [ ] Basic denoise: non-local means or bilateral on the GPU
 - [ ] AI denoise: ONNX model (for example NAFNet) with `onnxruntime`
 - [ ] AI masks: subject and sky segmentation (for example SAM) with `onnxruntime`
+- [ ] **Lens blur** (background blur after the shot, like Lightroom Lens Blur). Estimate: 1–2 weeks.
+  - [ ] Depth map: ONNX depth model (for example Depth Anything V2 Small), run once per photo and cached
+  - [ ] Focus: click the photo to set the focus point; focus range and blur amount sliders
+  - [ ] Bokeh on the GPU: variable-radius disc blur from the depth map, highlight boost for bright bokeh, bokeh shape option
+  - [ ] Edge quality: refine the depth map with a guided filter; a brush to fix depth mistakes (uses the phase 4 brush masks)
+  - [ ] Sidecar group `lensBlur` (focus point, range, amount, shape, depth brush strokes)
 
 ---
 

@@ -1,21 +1,30 @@
+import fs from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'electron'
 import { allowRoot, assertAllowed } from './access'
 import { extOf, kindOf } from './formats'
-import { getMeta, getPreview, getThumb } from './images'
+import { getEditedFull, getEditedThumb } from './edited'
+import { allowExportFolder, exportPhoto, wasExported } from './export'
+import { getFullSource, getMeta, getPreview, getProxy, getThumb } from './images'
 import { allLabels, setLabels } from './labels'
 import { listFolder } from './library'
 import { buildMenu } from './menu'
 import { moveFiles } from './move'
+import { applyPresetToFiles, deletePreset, importPresets, listPresets, presetsDir, renamePreset, savePreset } from './presets'
 import { loadSettings, saveSettings } from './settings'
+import { registerRenderWorker } from './renderWorker'
+import { loadEdit, saveEdit } from './sidecar'
 import type { FolderListing } from '../shared/types'
 
 const MAX_RECENT = 10
 
-// photo://thumb/?p=<path>  and  photo://preview/?p=<path>
+// photo://thumb|preview|proxy|full/?p=<path>
 protocol.registerSchemesAsPrivileged([
-  { scheme: 'photo', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
+  {
+    scheme: 'photo',
+    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true }
+  }
 ])
 
 let win: BrowserWindow | null = null
@@ -30,7 +39,8 @@ async function refreshMenu(): Promise<void> {
       openRecent: (dir) => void fromMenu(() => openRecent(dir)),
       clearRecent: () => void clearRecent(),
       closeFolder: () => void closeFolder(),
-      zoom: (cmd) => win?.webContents.send('view:zoom', cmd)
+      zoom: (cmd) => win?.webContents.send('view:zoom', cmd),
+      history: (cmd) => win?.webContents.send('edit:history', cmd)
     }
   )
 }
@@ -114,6 +124,8 @@ function createWindow(): void {
   win.once('ready-to-show', () => win?.show())
   win.on('closed', () => {
     win = null
+    // The hidden render worker is a window too, so 'window-all-closed' never fires on its own
+    if (process.platform !== 'darwin') app.quit()
   })
 
   // Open external links in the default browser, never inside the app
@@ -137,12 +149,29 @@ function registerPhotoProtocol(): void {
       const kind = kindOf(extOf(file))
       if (!kind) return new Response('Unsupported file', { status: 415 })
 
+      // Edited photos show their edits; if that render fails, the original is better than nothing
+      const edited = (get: () => Promise<string | null>): Promise<string | null> =>
+        get().catch((err: unknown) => {
+          console.error(`Edited image for ${file} failed:`, err)
+          return null
+        })
+
       let target: string | null
-      if (url.hostname === 'thumb') target = await getThumb(file, kind)
-      else if (url.hostname === 'preview') target = (await getPreview(file, kind)) ?? file
+      const original = url.searchParams.get('orig') === '1'
+      if (url.hostname === 'thumb')
+        target = (original ? null : await edited(() => getEditedThumb(file, kind))) ?? (await getThumb(file, kind))
+      else if (url.hostname === 'preview')
+        target = (await edited(() => getEditedFull(file, kind))) ?? (await getPreview(file, kind)) ?? file
+      else if (url.hostname === 'proxy') target = await getProxy(file, kind)
+      else if (url.hostname === 'full') target = await getFullSource(file, kind)
       else return new Response('Not found', { status: 404 })
 
-      return net.fetch(pathToFileURL(target).toString())
+      const res = await net.fetch(pathToFileURL(target).toString())
+      if (url.hostname !== 'proxy' && url.hostname !== 'full') return res
+      // WebGL may only upload pixels from another origin when that origin allows it
+      const headers = new Headers(res.headers)
+      headers.set('Access-Control-Allow-Origin', '*')
+      return new Response(res.body, { status: res.status, headers })
     } catch (err) {
       return new Response(String(err), { status: 500 })
     }
@@ -185,16 +214,51 @@ function registerIpc(): void {
   ipcMain.handle('labels:set', (_e, dir: unknown, labels: unknown) => setLabels(assertAllowed(dir), labels))
   ipcMain.handle('labels:all', () => allLabels())
   ipcMain.handle('files:move', (_e, files: unknown, dest: unknown) => moveFiles(files, dest))
+  ipcMain.handle('edits:load', (_e, file: unknown) => loadEdit(file))
+  ipcMain.handle('edits:save', (_e, file: unknown, params: unknown) => saveEdit(file, params))
+  ipcMain.handle('export:run', (e, file: unknown, options: unknown) =>
+    exportPhoto(file, options, (progress) => {
+      if (!e.sender.isDestroyed()) e.sender.send('export:progress', { path: file, progress })
+    })
+  )
+  ipcMain.handle('export:chooseFolder', async () => {
+    const opts: Electron.OpenDialogOptions = { title: 'Export to', properties: ['openDirectory', 'createDirectory'] }
+    const res = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+    return res.canceled || !res.filePaths[0] ? null : allowExportFolder(res.filePaths[0])
+  })
+  ipcMain.handle('export:reveal', (_e, file: unknown) => {
+    if (wasExported(file)) shell.showItemInFolder(file)
+  })
+  ipcMain.handle('presets:list', () => listPresets())
+  ipcMain.handle('presets:save', (_e, name: unknown, groups: unknown, params: unknown) => savePreset(name, groups, params))
+  ipcMain.handle('presets:rename', (_e, id: unknown, name: unknown) => renamePreset(id, name))
+  ipcMain.handle('presets:delete', (_e, id: unknown) => deletePreset(id))
+  ipcMain.handle('presets:apply', (_e, id: unknown, files: unknown) => applyPresetToFiles(id, files))
+  ipcMain.handle('presets:import', async () => {
+    const opts: Electron.OpenDialogOptions = {
+      title: 'Import Presets',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Darkroom presets', extensions: ['json'] }]
+    }
+    const res = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+    return res.canceled || !res.filePaths.length ? null : importPresets(res.filePaths)
+  })
+  ipcMain.handle('presets:reveal', async () => {
+    await fs.mkdir(presetsDir(), { recursive: true })
+    await shell.openPath(presetsDir())
+  })
 }
 
 app.whenReady().then(() => {
   registerPhotoProtocol()
   registerIpc()
+  registerRenderWorker()
   void refreshMenu()
   createWindow()
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    // Not getAllWindows(): the hidden render worker would count
+    if (!win) createWindow()
   })
 })
 

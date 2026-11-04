@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import type { DarkroomApi, FolderListing, ZoomCommand } from '../shared/types'
+import type { DarkroomApi, ExportProgress, FolderListing, HistoryCommand, RenderJob, ZoomCommand } from '../shared/types'
 
 const api: DarkroomApi = {
   openFolder: () => ipcRenderer.invoke('library:open'),
@@ -9,6 +9,29 @@ const api: DarkroomApi = {
   setLabels: (path, labels) => ipcRenderer.invoke('labels:set', path, labels),
   allLabels: () => ipcRenderer.invoke('labels:all'),
   moveFiles: (files, dest) => ipcRenderer.invoke('files:move', files, dest),
+  loadEdit: (path) => ipcRenderer.invoke('edits:load', path),
+  saveEdit: (path, params) => ipcRenderer.invoke('edits:save', path, params),
+  exportPhoto: (path, options) => ipcRenderer.invoke('export:run', path, options),
+  onExportProgress: (cb) => {
+    const listener = (_e: IpcRendererEvent, p: ExportProgress): void => cb(p)
+    ipcRenderer.on('export:progress', listener)
+    return () => ipcRenderer.removeListener('export:progress', listener)
+  },
+  chooseExportFolder: () => ipcRenderer.invoke('export:chooseFolder'),
+  revealExport: (path) => ipcRenderer.invoke('export:reveal', path),
+  onRenderJob: (cb) => {
+    const listener = (_e: IpcRendererEvent, job: RenderJob): void => cb(job)
+    ipcRenderer.on('render:job', listener)
+    return () => ipcRenderer.removeListener('render:job', listener)
+  },
+  renderReady: () => ipcRenderer.send('render:ready'),
+  renderChunk: (id, chunk) => ipcRenderer.send('render:chunk', id, chunk),
+  renderDone: (id, result) => ipcRenderer.send('render:done', id, result),
+  onHistory: (cb) => {
+    const listener = (_e: IpcRendererEvent, cmd: HistoryCommand): void => cb(cmd)
+    ipcRenderer.on('edit:history', listener)
+    return () => ipcRenderer.removeListener('edit:history', listener)
+  },
   onFolderOpened: (cb) => {
     const listener = (_e: IpcRendererEvent, listing: FolderListing): void => cb(listing)
     ipcRenderer.on('library:opened', listener)
@@ -23,7 +46,14 @@ const api: DarkroomApi = {
     const listener = (_e: IpcRendererEvent, cmd: ZoomCommand): void => cb(cmd)
     ipcRenderer.on('view:zoom', listener)
     return () => ipcRenderer.removeListener('view:zoom', listener)
-  }
+  },
+  listPresets: () => ipcRenderer.invoke('presets:list'),
+  savePreset: (name, groups, params) => ipcRenderer.invoke('presets:save', name, groups, params),
+  renamePreset: (id, name) => ipcRenderer.invoke('presets:rename', id, name),
+  deletePreset: (id) => ipcRenderer.invoke('presets:delete', id),
+  importPresets: () => ipcRenderer.invoke('presets:import'),
+  revealPresets: () => ipcRenderer.invoke('presets:reveal'),
+  applyPreset: (id, paths) => ipcRenderer.invoke('presets:apply', id, paths)
 }
 
 contextBridge.exposeInMainWorld('api', api)

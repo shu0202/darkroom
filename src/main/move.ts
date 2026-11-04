@@ -3,6 +3,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { MoveResult } from '../shared/types'
 import { assertAllowed } from './access'
+import { sidecarPath } from './sidecar'
 
 const exists = (p: string): Promise<boolean> =>
   fs.lstat(p).then(
@@ -35,7 +36,11 @@ export async function moveFiles(files: unknown, dest: unknown): Promise<MoveResu
     try {
       if (!(await fs.stat(from)).isFile()) throw new Error('Not a file')
       if (await exists(to)) throw new Error(`${path.basename(from)} is already in that folder`)
+      // The edits travel with the photo; a sidecar already at the target blocks the move too
+      const edits = (await exists(sidecarPath(from))) ? sidecarPath(from) : null
+      if (edits && (await exists(sidecarPath(to)))) throw new Error(`Edits for ${path.basename(from)} are already in that folder`)
       await moveOne(from, to)
+      if (edits) await moveOne(edits, sidecarPath(to))
       result.moved.push({ from, to })
     } catch (err) {
       result.skipped.push({ path: from, reason: err instanceof Error ? err.message : String(err) })
