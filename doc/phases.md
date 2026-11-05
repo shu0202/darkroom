@@ -128,11 +128,19 @@ Crop, masks and spot edits are specific to one photo, so presets do not include 
 
 Estimate: about 1 week.
 
-- [ ] Decode RAW files with LibRaw (native addon or WASM)
-- [ ] White balance in camera space, before demosaic
-- [ ] Camera color profiles and a base tone curve
-- [ ] Keep the embedded JPEG for the grid and the first preview; decode the full RAW in the edit view
-- [ ] `.cube` 3D LUT import (load as a 3D texture, sample in the shader)
+- [x] Decode RAW files with LibRaw: [`lightdrift-libraw`](https://www.npmjs.com/package/lightdrift-libraw) 1.0.1 (native Node-API addon, LibRaw 0.22.2, prebuilt for macOS arm64/x64 and Windows x64; unpacked from the asar). `src/main/raw.ts` decodes to 16-bit linear RGB (sRGB primaries, camera white balance, no auto-brightening) and serves it as `photo://raw/?p=…&size=proxy|full` (header `DRL1`, width, height, base exposure, then the pixels)
+  - [x] Editor proxy: LibRaw half size (no demosaic, 2 × 2 binning), resized to 2560 px in 16 bits: 0.2–0.7 s. Full size for export and the full-size viewer preview: 0.6–1.1 s (Fujifilm X-Trans: about 10 s, its demosaic is slow)
+  - [x] Decodes are too big for the disk cache (24 MP ≈ 150 MB), so the last 4 proxies and the last full decode stay in memory; edited results are cached as JPEG as before
+  - [x] GPU: 16-bit normalized texture (`EXT_texture_norm16`), half floats when the GPU has no norm16; rows are uploaded bottom-up (16-bit uploads may not use `UNPACK_FLIP_Y`)
+  - [x] Base exposure: the mean of the linear decode is matched to the camera's embedded JPEG (0.4–1.5 EV on the test files), so a RAW opens about as bright as the camera showed it; a soft highlight shoulder (knee at 0.8) rolls highlights into white
+  - [x] Tested with Canon CR3 (EOS R6), Nikon NEF (D750), Sony ARW (A7 III), Fujifilm RAF (X-T3) and Apple DNG (iPhone 12 Pro) from raw.pixls.us
+- [x] White balance in camera space (`src/shared/rawColor.ts`): the decode stays in camera RGB; Temperature / Tint move the as-shot light source (as-shot multipliers → CCT and Δuv on the Planckian locus → ±100 mired / ±0.025 Δuv → new multipliers), with the same slider scale as other photos. 0 / 0 is exactly as shot
+  - [x] Editor and proxy renders: one GPU matrix, camera → sRGB × (new / as-shot multipliers), so the sliders stay live
+  - [x] Export and the full-size viewer preview: the full decode gets the photo's multipliers as LibRaw `user_mul`, so the white balance is applied before demosaicing; the GPU ratio is then 1. Editor and export agree within about 3 % (tested on all 5 samples)
+- [x] Camera color profiles and a base tone curve: a **Profile** section at the top of the Edit panel (as in Lightroom). RAW files get **Camera: Color / Neutral / Linear**: LibRaw's color matrix for that camera (`rgb_cam`), the highlight shoulder, and a base tone curve on luminance (mid grey fixed, so the base exposure still matches the camera's brightness; Color adds 8 % saturation). Linear has no shoulder and no curve. New `profile` group in the sidecar and in presets ("Profile & LUT")
+  - [ ] Later: real camera profiles (DCP / ICC per camera) when there is a source for them
+- [x] Keep the embedded JPEG for the grid and the first preview; decode the full RAW in the edit view: the grid, the viewer (unedited photos) and the editor's first frame use the embedded JPEG; the editor changes to the RAW decode when it is ready ("Decoding RAW…" in the editor bar). Edited thumbnails, edited previews and exports use the RAW decode
+- [x] `.cube` 3D LUT import (`src/shared/cube.ts`, `src/main/luts.ts`): **LUT** in the Profile section with **Import .cube…** and **Show LUT Folder**; LUTs are copied into `<userData>/LUTs` (never overwritten; files added by hand show up too; 1D LUTs and broken files are rejected with the reason). New `look` pass after `color`: sRGB-encode, 3D texture lookup (trilinear, `DOMAIN_MIN/MAX`), decode, mixed by **Amount** 0–200. Works for every photo, not only RAW. Exports, edited previews and thumbnails load the LUT first (the render worker)
 
 ## Phase 4 — Local and film tools
 

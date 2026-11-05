@@ -166,6 +166,24 @@ export interface DarkroomApi {
   revealPresets(): Promise<void>
   /** Applies a preset to the saved edits of each photo */
   applyPreset(id: string, paths: string[]): Promise<PresetApplied[]>
+  /** Every .cube LUT in the LUTs folder, by name */
+  listLuts(): Promise<LutInfo[]>
+  /** Picks .cube files in a dialog and copies them into the LUTs folder; null when cancelled */
+  importLuts(): Promise<{ imported: LutInfo[]; skipped: string[] } | null>
+  /** The text of an imported .cube file */
+  readLut(id: string): Promise<string>
+  /** Opens the LUTs folder in Finder / Explorer */
+  revealLuts(): Promise<void>
+}
+
+/** An imported 3D LUT */
+export interface LutInfo {
+  /** File name without .cube */
+  id: string
+  /** The file's TITLE, or its file name */
+  name: string
+  /** Points per side */
+  size: number
 }
 
 /** One photo a preset was applied to, with its edits from before (null = it had none) */

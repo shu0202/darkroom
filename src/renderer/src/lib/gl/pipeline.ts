@@ -1,15 +1,20 @@
 import { defaultParams, MAX_POINT_COLORS, MIX_RANGES, type ColorWheel, type EditParams } from '../../../../shared/edits'
-import { curvesLut, LUT_SIZE } from '../curves'
+import { curvesLut, LUT_SIZE, makeCurve } from '../curves'
+import { getLut } from '../luts'
+import type { Cube } from '../../../../shared/cube'
+import { rawColorMatrix, type RawColor } from '../../../../shared/rawColor'
 import { hueOffset, pointRef, toGl, whiteBalanceMatrix } from './color'
 import { frameSize, outputSize, warpMatrix } from './geometry'
+import type { EditSource } from './source'
 
 /**
  * WebGL2 edit pipeline. The source is sampled as sRGB (the GPU decodes it to linear light),
  * every pass works in linear light on float textures, and the last pass encodes to sRGB.
  *
- *   source ─► develop ─► tone ─► curves ─► color ─► output ─► canvas
- *   develop: white balance, exposure · tone: contrast, brightness, highlights / shadows / whites / blacks
- *   curves · color: vibrance, saturation, color mixer, color balance
+ *   source ─► develop ─► tone ─► curves ─► color ─► look ─► output ─► canvas
+ *   develop: white balance, exposure; RAW: camera matrix, highlight shoulder, profile tone curve
+ *   tone: contrast, brightness, highlights / shadows / whites / blacks
+ *   curves · color: vibrance, saturation, color mixer, color balance · look: 3D LUT
  *   output: crop and geometry, vignette, grain, sRGB encoding
  *
  * New tools (masks, denoise, …) are new passes in PASSES.
@@ -28,6 +33,8 @@ type Uniform =
    * the table is only rebuilt and uploaded when the key changes.
    */
   | { kind: 'table'; key: string; size: number; build(): Float32Array }
+  /** A 3D LUT (imported .cube), uploaded as a 3D texture once per `key`; null = none */
+  | { kind: 'lut3d'; key: string; cube: Cube | null }
 
 /** What a pass may need besides the parameters */
 interface RenderContext {
@@ -40,7 +47,20 @@ interface RenderContext {
   outWidth: number
   outHeight: number
   preview: RangePreview | null
+  /** RAW only: base exposure in EV, and the camera's matrix and white balance (null for images) */
+  baseline: number
+  raw: RawColor | null
 }
+
+/**
+ * Base tone curves of the camera profiles, on luminance in perceptual (gamma 2.2) units. Mid grey
+ * (0.46) stays where it is, so the base exposure still matches the camera's brightness.
+ */
+const PROFILE_CURVES: Record<'color' | 'neutral', { points: [number, number][]; saturation: number }> = {
+  color: { points: [[0, 0], [0.1, 0.075], [0.25, 0.215], [0.46, 0.46], [0.7, 0.74], [0.88, 0.915], [1, 1]], saturation: 1.08 },
+  neutral: { points: [[0, 0], [0.1, 0.09], [0.25, 0.24], [0.46, 0.46], [0.7, 0.715], [1, 1]], saturation: 1 }
+}
+const PROFILE_TABLE = 256
 
 /** Range preview (⌥-drag): grey photo except the pixels one mixer range or one point color changes */
 export type RangePreview = { kind: 'mixer'; index: number } | { kind: 'point'; index: number }
@@ -118,16 +138,56 @@ export const PASSES: PassDef[] = [
   {
     name: 'develop',
     frag: `${HEAD}
-uniform mat3 uWhite;
+uniform mat3 uWhite;      // images: white balance; RAW: white balance in camera space × the camera's matrix
 uniform float uGain;
+uniform float uProfile;   // 1 = RAW with a camera profile: highlight shoulder and base tone curve
+uniform float uProfileSat;
+uniform sampler2D uProfileCurve;
+const float KNEE = 0.8;
+const float CURVE_SIZE = ${PROFILE_TABLE}.0;
 void main() {
-  vec3 c = texture(uInput, vUv).rgb;
-  outColor = vec4(uWhite * c * uGain, 1.0);
+  vec3 c = uWhite * texture(uInput, vUv).rgb * uGain;
+  if (uProfile > 0.5) {
+    // Shoulder: unchanged below the knee; above it, approaches 1 with the same slope at the knee
+    vec3 over = max(c - KNEE, 0.0) / (1.0 - KNEE);
+    c = mix(c, KNEE + (1.0 - KNEE) * (1.0 - exp(-over)), step(KNEE, c));
+    // Tone curve on luminance (all channels scaled together, so hues stay), then a little saturation
+    float y = max(dot(c, LUMA), 1e-6);
+    float p = pow(clamp(y, 0.0, 1.0), 1.0 / 2.2);
+    float q = texture(uProfileCurve, vec2(p * (CURVE_SIZE - 1.0) / CURVE_SIZE + 0.5 / CURVE_SIZE, 0.5)).r;
+    float y2 = pow(max(q, 0.0), 2.2);
+    c *= y2 / y;
+    c = mix(vec3(y2), c, uProfileSat);
+  }
+  outColor = vec4(c, 1.0);
 }`,
-    uniforms: (p) => ({
-      uWhite: { kind: 'mat3', value: toGl(whiteBalanceMatrix(p.whiteBalance.temperature, p.whiteBalance.tint)) },
-      uGain: f(Math.pow(2, p.tone.exposure))
-    })
+    uniforms: (p, ctx) => {
+      const profile = ctx.raw && p.profile.camera !== 'linear' ? PROFILE_CURVES[p.profile.camera] : null
+      return {
+        uWhite: {
+          kind: 'mat3',
+          value: toGl(
+            ctx.raw
+              ? rawColorMatrix(ctx.raw, p.whiteBalance.temperature, p.whiteBalance.tint)
+              : whiteBalanceMatrix(p.whiteBalance.temperature, p.whiteBalance.tint)
+          )
+        },
+        uGain: f(Math.pow(2, p.tone.exposure + ctx.baseline)),
+        uProfile: f(profile ? 1 : 0),
+        uProfileSat: f(profile?.saturation ?? 1),
+        uProfileCurve: {
+          kind: 'table',
+          key: profile ? p.profile.camera : 'none',
+          size: PROFILE_TABLE,
+          build: () => {
+            const curve = makeCurve(profile?.points ?? [[0, 0], [1, 1]])
+            const out = new Float32Array(PROFILE_TABLE * 4)
+            for (let i = 0; i < PROFILE_TABLE; i++) out[i * 4] = curve(i / (PROFILE_TABLE - 1))
+            return out
+          }
+        }
+      }
+    }
   },
   {
     name: 'tone',
@@ -324,6 +384,39 @@ void main() {
     })
   },
   {
+    // A 3D LUT, like Lightroom's creative profiles: it maps sRGB-encoded color to sRGB-encoded color
+    name: 'look',
+    frag: `${HEAD}
+precision highp sampler3D;
+uniform sampler3D uLut;
+uniform float uLutAmount; // 0 = off, 1 = as made, 2 = twice the change
+uniform float uLutSize;
+uniform vec3 uDomainMin;
+uniform vec3 uDomainMax;
+vec3 encode(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
+vec3 decode(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
+void main() {
+  vec3 c = texture(uInput, vUv).rgb;
+  if (uLutAmount > 0.0) {
+    vec3 t = clamp((encode(clamp(c, 0.0, 1.0)) - uDomainMin) / (uDomainMax - uDomainMin), 0.0, 1.0);
+    // Centers of the first and last texels are the LUT's end points
+    vec3 l = texture(uLut, t * (uLutSize - 1.0) / uLutSize + 0.5 / uLutSize).rgb;
+    c = mix(c, decode(clamp(l, 0.0, 1.0)), uLutAmount);
+  }
+  outColor = vec4(c, 1.0);
+}`,
+    uniforms: (p) => {
+      const cube = p.profile.lut ? getLut(p.profile.lut) : null
+      return {
+        uLut: { kind: 'lut3d', key: cube && p.profile.lut ? p.profile.lut : 'none', cube },
+        uLutAmount: f(cube ? p.profile.lutAmount / 100 : 0),
+        uLutSize: f(cube?.size ?? 2),
+        uDomainMin: v3(cube?.domainMin ?? [0, 0, 0]),
+        uDomainMax: v3(cube?.domainMax ?? [1, 1, 1])
+      }
+    }
+  },
+  {
     name: 'output',
     // Crop, straighten, perspective, flip and quarter turns, then sRGB encoding. Coordinates
     // here are 0–1 with the origin top left (y down); textures have the origin bottom left.
@@ -462,12 +555,16 @@ export class EditPipeline {
   private source: WebGLTexture | null = null
   private targets: Target[] = []
   private tables = new Map<string, { key: string; texture: WebGLTexture }>()
+  private cubes = new Map<string, WebGLTexture>()
   private histogramProgram: Program | null = null
   private histogramTarget: (Target & { width: number; height: number }) | null = null
   private outputTarget: (Target & { width: number; height: number }) | null = null
   private sampled: [number, number, number] | null = null
   private width = 0
   private height = 0
+  /** RAW sources: base exposure in EV (0 for images), and the camera's color data */
+  private baseline = 0
+  private rawColor: RawColor | null = null
 
   constructor(private canvas: HTMLCanvasElement) {
     const gl = canvas.getContext('webgl2', {
@@ -485,18 +582,42 @@ export class EditPipeline {
     this.programs = PASSES.map((def) => this.compile(def))
   }
 
-  /** Uploads a new source image and sizes the intermediate textures to it. */
-  setSource(image: TexImageSource & { width: number; height: number }): void {
+  /**
+   * Uploads a new source and sizes the intermediate textures to it. Images are 8-bit sRGB (the
+   * GPU decodes them to linear light); RAW decodes are 16-bit linear and get a base exposure.
+   */
+  setSource(source: EditSource | (TexImageSource & { width: number; height: number })): void {
     const { gl } = this
     this.disposeTextures()
-    this.width = image.width
-    this.height = image.height
     // The canvas gets its size in render(); an export never draws to it, so it stays small
-
     this.source = this.texture()
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true)
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, image)
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
+    if ('baseline' in source) {
+      const { width, height } = source
+      this.width = width
+      this.height = height
+      this.baseline = source.baseline
+      this.rawColor = source.color
+      // 16-bit normalized when the GPU has it, else half floats (both keep all of the decode's range)
+      const norm16 = gl.getExtension('EXT_texture_norm16') as { RGB16_EXT: number } | null
+      const data = norm16 ? source.data : toHalf(source.data)
+      gl.texStorage2D(gl.TEXTURE_2D, 1, norm16 ? norm16.RGB16_EXT : gl.RGB16F, width, height)
+      // Rows of 3 × 16 bits are always a multiple of 2 bytes, not always of 4
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 2)
+      // Bottom row first, as UNPACK_FLIP_Y does for images (which 16-bit uploads may not use)
+      for (let y = 0; y < height; y++) {
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, height - 1 - y, width, 1, gl.RGB, norm16 ? gl.UNSIGNED_SHORT : gl.HALF_FLOAT, data, y * width * 3)
+      }
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4)
+    } else {
+      const image = source as TexImageSource & { width: number; height: number }
+      this.width = image instanceof HTMLImageElement ? image.naturalWidth : image.width
+      this.height = image instanceof HTMLImageElement ? image.naturalHeight : image.height
+      this.baseline = 0
+      this.rawColor = null
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, image)
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
+    }
 
     for (let i = 0; i < 2; i++) {
       const texture = this.texture()
@@ -635,7 +756,9 @@ export class EditPipeline {
       fullFrame: opts.fullFrame ?? false,
       outWidth: outW,
       outHeight: outH,
-      preview: opts.preview ?? null
+      preview: opts.preview ?? null,
+      baseline: this.baseline,
+      raw: this.rawColor
     }
     gl.viewport(0, 0, this.width, this.height)
     gl.bindVertexArray(this.vao)
@@ -663,7 +786,11 @@ export class EditPipeline {
         else if (u.kind === '1fv') gl.uniform1fv(loc, u.value)
         else if (u.kind === '3fv') gl.uniform3fv(loc, u.value)
         else if (u.kind === 'mat3') gl.uniformMatrix3fv(loc, false, u.value)
-        else {
+        else if (u.kind === 'lut3d') {
+          gl.activeTexture(gl.TEXTURE0 + unit)
+          gl.bindTexture(gl.TEXTURE_3D, this.lut3d(u))
+          gl.uniform1i(loc, unit++)
+        } else {
           gl.activeTexture(gl.TEXTURE0 + unit)
           gl.bindTexture(gl.TEXTURE_2D, this.table(`${p.def.name}.${name}`, u))
           gl.uniform1i(loc, unit++)
@@ -684,6 +811,8 @@ export class EditPipeline {
     this.disposeTextures()
     for (const t of this.tables.values()) gl.deleteTexture(t.texture)
     this.tables.clear()
+    for (const t of this.cubes.values()) gl.deleteTexture(t)
+    this.cubes.clear()
     if (this.histogramTarget) {
       gl.deleteFramebuffer(this.histogramTarget.fbo)
       gl.deleteTexture(this.histogramTarget.texture)
@@ -740,6 +869,30 @@ export class EditPipeline {
   }
 
   /** Returns the texture for a lookup table, rebuilding it only when its key changed. */
+  /** The LUT's 3D texture, made once per LUT; an identity 2 × 2 × 2 LUT when there is none */
+  private lut3d(u: Extract<Uniform, { kind: 'lut3d' }>): WebGLTexture {
+    const { gl } = this
+    const have = this.cubes.get(u.key)
+    if (have) return have
+    const t = gl.createTexture()!
+    gl.bindTexture(gl.TEXTURE_3D, t)
+    for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) gl.texParameteri(gl.TEXTURE_3D, p, gl.CLAMP_TO_EDGE)
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    const size = u.cube?.size ?? 2
+    const data = u.cube?.data ?? new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1])
+    // Red changes fastest in a .cube file, as x does in a 3D texture
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGB16F, size, size, size, 0, gl.RGB, gl.FLOAT, data)
+    // Keep a few: switching between LUTs in the editor should not upload them again
+    if (this.cubes.size >= 4) {
+      const [oldest, tex] = this.cubes.entries().next().value!
+      gl.deleteTexture(tex)
+      this.cubes.delete(oldest)
+    }
+    this.cubes.set(u.key, t)
+    return t
+  }
+
   private table(id: string, u: Extract<Uniform, { kind: 'table' }>): WebGLTexture {
     const { gl } = this
     let t = this.tables.get(id)
@@ -795,7 +948,7 @@ export class EditPipeline {
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
       throw new Error(`Pass "${def.name}" does not link: ${gl.getProgramInfoLog(program)}`)
     }
-    const names = Object.keys(def.uniforms(defaultParams(), { width: 1, height: 1, fullFrame: false, outWidth: 1, outHeight: 1, preview: null }))
+    const names = Object.keys(def.uniforms(defaultParams(), { width: 1, height: 1, fullFrame: false, outWidth: 1, outHeight: 1, preview: null, baseline: 0, raw: null }))
     return {
       def,
       program,
@@ -803,4 +956,19 @@ export class EditPipeline {
       locations: new Map(names.map((n) => [n, gl.getUniformLocation(program, n)]))
     }
   }
+}
+
+/** 0–65535 values to half floats 0–1 (when the GPU has no 16-bit normalized textures) */
+function toHalf(data: Uint16Array): Uint16Array {
+  const out = new Uint16Array(data.length)
+  const f32 = new Float32Array(1)
+  const u32 = new Uint32Array(f32.buffer)
+  for (let i = 0; i < data.length; i++) {
+    f32[0] = data[i] / 65535
+    const x = u32[0]
+    const e = ((x >> 23) & 0xff) - 127 + 15
+    // Values here are 0–1: no overflow; tiny values become 0
+    out[i] = e <= 0 ? 0 : (e << 10) | ((x >> 13) & 0x3ff)
+  }
+  return out
 }

@@ -4,6 +4,7 @@ import sharp from 'sharp'
 import { isDefault, RENDER_VERSION, type EditParams } from '../shared/edits'
 import type { MediaKind } from '../shared/types'
 import { cached, getFullSource, getProxy, THUMB_EDGE } from './images'
+import type { RawSize } from './raw'
 import { renderPreview } from './renderWorker'
 import { loadEdit } from './sidecar'
 
@@ -24,19 +25,30 @@ async function editOf(file: string): Promise<Edit | null> {
   return { params, key }
 }
 
-const proxyUrl = async (file: string): Promise<string> => {
+/**
+ * The URL the render worker loads a photo from. RAW files come as the full LibRaw decode
+ * (16-bit linear), other photos as the editor proxy or the full-size source image.
+ * The source is made first: building it inside a render job would wait for the same job queue.
+ */
+export async function renderSourceUrl(file: string, kind: MediaKind, size: RawSize, params?: EditParams): Promise<string> {
+  if (kind !== 'raw') await (size === 'proxy' ? getProxy(file, kind) : getFullSource(file, kind))
   const { mtimeMs } = await fs.stat(file)
-  return `photo://proxy/?p=${encodeURIComponent(file)}&v=${Math.round(mtimeMs)}`
+  const host = kind === 'raw' ? 'raw' : size === 'proxy' ? 'proxy' : 'full'
+  let url = `photo://${host}/?p=${encodeURIComponent(file)}&v=${Math.round(mtimeMs)}`
+  if (kind === 'raw') {
+    url += `&size=${size}`
+    // A full-size RAW decode applies the photo's white balance itself, before demosaicing
+    const wb = params?.whiteBalance
+    if (size === 'full' && wb && (wb.temperature || wb.tint)) url += `&temp=${wb.temperature}&tint=${wb.tint}`
+  }
+  return url
 }
 
 /** The edited photo at editor-proxy size, or null when the photo has no edits. */
 export async function getEditedPreview(file: string, kind: MediaKind): Promise<string | null> {
   const edit = await editOf(file)
   if (!edit) return null
-  // Make the proxy first: the worker loads it through the photo:// protocol, and building it
-  // inside this job would wait for the same job queue (deadlock)
-  await getProxy(file, kind)
-  const url = await proxyUrl(file)
+  const url = await renderSourceUrl(file, kind, 'proxy')
   return cached(file, `edited:${edit.key}`, () => renderPreview(url, edit.params))
 }
 
@@ -47,10 +59,7 @@ export async function getEditedPreview(file: string, kind: MediaKind): Promise<s
 export async function getEditedFull(file: string, kind: MediaKind): Promise<string | null> {
   const edit = await editOf(file)
   if (!edit) return null
-  // As above: make the source before the job that loads it
-  await getFullSource(file, kind)
-  const { mtimeMs } = await fs.stat(file)
-  const url = `photo://full/?p=${encodeURIComponent(file)}&v=${Math.round(mtimeMs)}`
+  const url = await renderSourceUrl(file, kind, 'full', edit.params)
   return cached(file, `edited-full:${edit.key}`, () => renderPreview(url, edit.params))
 }
 

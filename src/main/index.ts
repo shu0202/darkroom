@@ -13,6 +13,8 @@ import { buildMenu } from './menu'
 import { moveFiles } from './move'
 import { applyPresetToFiles, deletePreset, importPresets, listPresets, presetsDir, renamePreset, savePreset } from './presets'
 import { loadSettings, saveSettings } from './settings'
+import { importLuts, listLuts, lutsDir, readLut } from './luts'
+import { decodeRaw, encodeLinear } from './raw'
 import { registerRenderWorker } from './renderWorker'
 import { loadEdit, saveEdit } from './sidecar'
 import type { FolderListing } from '../shared/types'
@@ -156,6 +158,17 @@ function registerPhotoProtocol(): void {
           return null
         })
 
+      // The full RAW decode: 16-bit linear pixels for the GPU (editor, render worker)
+      if (url.hostname === 'raw') {
+        if (kind !== 'raw') return new Response('Not a RAW file', { status: 415 })
+        const size = url.searchParams.get('size') === 'full' ? 'full' : 'proxy'
+        const num = (k: string): number => Math.min(100, Math.max(-100, Number(url.searchParams.get(k)) || 0))
+        const body = encodeLinear(await decodeRaw(file, size, { temperature: num('temp'), tint: num('tint') }))
+        return new Response(new Uint8Array(body.buffer, body.byteOffset, body.byteLength), {
+          headers: { 'Content-Type': 'application/octet-stream', 'Access-Control-Allow-Origin': '*' }
+        })
+      }
+
       let target: string | null
       const original = url.searchParams.get('orig') === '1'
       if (url.hostname === 'thumb')
@@ -246,6 +259,21 @@ function registerIpc(): void {
   ipcMain.handle('presets:reveal', async () => {
     await fs.mkdir(presetsDir(), { recursive: true })
     await shell.openPath(presetsDir())
+  })
+  ipcMain.handle('luts:list', () => listLuts())
+  ipcMain.handle('luts:read', (_e, id: unknown) => readLut(id))
+  ipcMain.handle('luts:import', async () => {
+    const opts: Electron.OpenDialogOptions = {
+      title: 'Import LUTs',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: '3D LUTs', extensions: ['cube'] }]
+    }
+    const res = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+    return res.canceled || !res.filePaths.length ? null : importLuts(res.filePaths)
+  })
+  ipcMain.handle('luts:reveal', async () => {
+    await fs.mkdir(lutsDir(), { recursive: true })
+    await shell.openPath(lutsDir())
   })
 }
 

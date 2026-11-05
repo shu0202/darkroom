@@ -22,6 +22,7 @@ export type PresetFile = Omit<Preset, 'id'> & { app: 'darkroom' }
 
 /** Groups a preset can hold, with the names the save form shows */
 export const PRESET_GROUPS: { group: EditGroup; label: string }[] = [
+  { group: 'profile', label: 'Profile & LUT' },
   { group: 'whiteBalance', label: 'White Balance' },
   { group: 'tone', label: 'Exposure, Contrast, Brightness' },
   { group: 'light', label: 'Highlights, Shadows, Whites, Blacks' },

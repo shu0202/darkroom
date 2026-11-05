@@ -2,6 +2,7 @@ import { defaultParams, sameParams, type EditGroup, type EditParams } from '../.
 
 // History labels for each group and each value in it, in panel order
 const NAMES: Record<EditGroup, { name: string; keys: Record<string, string> }> = {
+  profile: { name: 'Profile', keys: { camera: 'Camera Profile', lut: 'LUT', lutAmount: 'LUT Amount' } },
   geometry: {
     name: 'Crop & Rotate',
     keys: { rotate: 'Rotate', flipH: 'Flip Horizontal', flipV: 'Flip Vertical', straighten: 'Straighten', vertical: 'Vertical', horizontal: 'Horizontal', crop: 'Crop', aspect: 'Aspect Ratio' }

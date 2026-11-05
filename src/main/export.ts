@@ -5,7 +5,7 @@ import { defaultParams } from '../shared/edits'
 import { EXPORT_TEMPLATES, type ExportOptions, type RenderChunk } from '../shared/types'
 import { assertAllowed, rootFor } from './access'
 import { extOf, kindOf } from './formats'
-import { getFullSource } from './images'
+import { renderSourceUrl } from './edited'
 import { renderExport } from './renderWorker'
 import { jpegToPdf } from './pdf'
 import { addTiffMeta, readPhotoMeta, sharpExif } from './photoMeta'
@@ -78,11 +78,8 @@ export async function exportPhoto(photo: unknown, rawOptions: unknown, progress:
   const params = (await loadEdit(file)) ?? defaultParams()
 
   progress(0.02)
-  // Build the source now, so the worker's request is a quick cache hit
-  await getFullSource(file, kind)
   // Same protocol as everything else, so the worker reads it like the editor reads its proxy
-  const { mtimeMs } = await fs.stat(file)
-  const url = `photo://full/?p=${encodeURIComponent(file)}&v=${Math.round(mtimeMs)}`
+  const url = await renderSourceUrl(file, kind, 'full', params)
 
   const depth = opts.format === 'tiff16' || opts.format === 'png16' ? 16 : 8
   let pixels: Uint8Array | Uint16Array | null = null

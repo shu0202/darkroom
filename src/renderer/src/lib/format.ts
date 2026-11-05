@@ -12,6 +12,8 @@ export const originalThumbUrl = (f: MediaEntry): string => `${photoUrl('thumb', 
 export const previewUrl = (f: MediaEntry): string => photoUrl('preview', f)
 /** Screen-sized source for the editor; served with CORS so WebGL can read it */
 export const proxyUrl = (f: MediaEntry): string => photoUrl('proxy', f)
+/** RAW files: the full LibRaw decode at editor size (16-bit linear, see lib/gl/source.ts) */
+export const rawUrl = (f: MediaEntry): string => `photo://raw/?p=${encodeURIComponent(f.path)}&v=${Math.round(f.mtimeMs)}&size=proxy`
 
 export function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`

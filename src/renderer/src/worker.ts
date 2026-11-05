@@ -1,19 +1,13 @@
 import type { RenderJob, RenderResult } from '../../shared/types'
 import { EditPipeline } from './lib/gl/pipeline'
+import { loadSource, sourceSize } from './lib/gl/source'
+import { loadLut } from './lib/luts'
 
 // Runs in the hidden render worker window (index.html#render-worker): renders jobs from the
 // main process with the same pipeline as the editor.
 
 /** Floats read back per export chunk; keeps each read and each IPC message moderate */
 const CHUNK_FLOATS = 8_000_000
-
-async function loadImage(url: string): Promise<HTMLImageElement> {
-  const img = new Image()
-  img.crossOrigin = 'anonymous'
-  img.src = url
-  await img.decode()
-  return img
-}
 
 export function startRenderWorker(): void {
   let canvas = document.createElement('canvas')
@@ -24,14 +18,19 @@ export function startRenderWorker(): void {
   const run = async (job: RenderJob): Promise<RenderResult> => {
     if (loaded !== job.url) {
       loaded = null
-      const img = await loadImage(job.url)
+      // Photos load as images; RAW files as the 16-bit linear LibRaw decode
+      const source = await loadSource(job.url)
+      const [w, h] = sourceSize(source)
       const max = pipeline.maxTextureSize
-      if (img.naturalWidth > max || img.naturalHeight > max) {
-        throw new Error(`The photo is ${img.naturalWidth} × ${img.naturalHeight}; this GPU renders at most ${max} px per side`)
+      if (w > max || h > max) {
+        throw new Error(`The photo is ${w} × ${h}; this GPU renders at most ${max} px per side`)
       }
-      pipeline.setSource(img)
+      pipeline.setSource(source)
       loaded = job.url
     }
+
+    // The pipeline renders synchronously, so the photo's LUT must be loaded first
+    if (job.params.profile.lut) await loadLut(job.params.profile.lut)
 
     if (job.kind === 'preview') {
       pipeline.render(job.params)
@@ -58,7 +57,7 @@ export function startRenderWorker(): void {
       )
       .finally(() => {
         // A full-size render holds a lot of GPU memory; start clean after it
-        if (job.kind === 'export' || job.url.startsWith('photo://full/')) {
+        if (job.kind === 'export' || job.url.startsWith('photo://full/') || job.url.includes('&size=full')) {
           pipeline.dispose()
           // dispose() loses the canvas's WebGL context for good, so the next pipeline needs a new canvas
           canvas = document.createElement('canvas')
