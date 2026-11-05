@@ -3,7 +3,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'electron'
 import { allowRoot, assertAllowed } from './access'
-import { extOf, kindOf } from './formats'
+import { kindOfFile } from './formats'
 import { getEditedFull, getEditedThumb } from './edited'
 import { allowExportFolder, exportPhoto, wasExported } from './export'
 import { getFullSource, getMeta, getPreview, getProxy, getThumb } from './images'
@@ -13,8 +13,9 @@ import { buildMenu } from './menu'
 import { moveFiles } from './move'
 import { applyPresetToFiles, deletePreset, importPresets, listPresets, presetsDir, renamePreset, savePreset } from './presets'
 import { loadSettings, saveSettings } from './settings'
+import { profilesFor, readProfile } from './cameraProfiles'
 import { importLuts, listLuts, lutsDir, readLut } from './luts'
-import { decodeRaw, encodeLinear } from './raw'
+import { decodeRaw, encodeLinear, rawBusy, stopRaw } from './raw'
 import { registerRenderWorker } from './renderWorker'
 import { loadEdit, saveEdit } from './sidecar'
 import type { FolderListing } from '../shared/types'
@@ -148,7 +149,7 @@ function registerPhotoProtocol(): void {
     try {
       const url = new URL(req.url)
       const file = assertAllowed(url.searchParams.get('p'))
-      const kind = kindOf(extOf(file))
+      const kind = await kindOfFile(file)
       if (!kind) return new Response('Unsupported file', { status: 415 })
 
       // Edited photos show their edits; if that render fails, the original is better than nothing
@@ -220,7 +221,7 @@ function registerIpc(): void {
 
   ipcMain.handle('photo:meta', async (_e, file: unknown) => {
     const abs = assertAllowed(file)
-    const kind = kindOf(extOf(abs))
+    const kind = await kindOfFile(abs)
     return kind ? getMeta(abs, kind) : null
   })
 
@@ -260,6 +261,10 @@ function registerIpc(): void {
     await fs.mkdir(presetsDir(), { recursive: true })
     await shell.openPath(presetsDir())
   })
+  ipcMain.handle('profiles:list', async (_e, camera: unknown) =>
+    typeof camera === 'string' && camera ? (await profilesFor(camera)).map((p) => p.info) : []
+  )
+  ipcMain.handle('profiles:read', (_e, camera: unknown, name: unknown) => readProfile(camera, name))
   ipcMain.handle('luts:list', () => listLuts())
   ipcMain.handle('luts:read', (_e, id: unknown) => readLut(id))
   ipcMain.handle('luts:import', async () => {
@@ -293,3 +298,17 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
 })
+
+// Quit only after a running RAW decode has finished (LibRaw aborts the process if it is cut off).
+// Its full-size decode of an X-Trans file can take about 10 s; after the time limit the app quits anyway.
+const QUIT_WAIT_MS = 12_000
+let quitReady = false
+app.on('before-quit', (e) => {
+  if (quitReady || !rawBusy()) return
+  e.preventDefault()
+  quitReady = true
+  void stopRaw(QUIT_WAIT_MS).finally(() => app.quit())
+})
+
+// A kill signal (Activity Monitor, a terminal) quits the same way, not immediately
+for (const signal of ['SIGTERM', 'SIGINT'] as const) process.on(signal, () => app.quit())

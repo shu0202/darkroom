@@ -1,4 +1,5 @@
 import type { EditGroup, EditParams } from './edits'
+import type { CameraProfileData } from './dcp'
 import type { Preset } from './presets'
 
 // 'native' = Chromium decodes it directly; 'tiff' and 'raw' go through the main process
@@ -174,6 +175,18 @@ export interface DarkroomApi {
   readLut(id: string): Promise<string>
   /** Opens the LUTs folder in Finder / Explorer */
   revealLuts(): Promise<void>
+  /** Camera profiles (.dcp) installed by Adobe software for a camera ("Make Model") */
+  cameraProfiles(camera: string): Promise<CameraProfileInfo[]>
+  /** One camera profile, read from where Adobe installed it */
+  readCameraProfile(camera: string, name: string): Promise<CameraProfileData>
+}
+
+/** A camera profile found on this computer */
+export interface CameraProfileInfo {
+  /** The profile's own name, for example "Adobe Standard" or "Camera Portrait" */
+  name: string
+  /** Custom: from the user's own Camera Raw profile folder */
+  group: 'Adobe' | 'Camera Matching' | 'Custom'
 }
 
 /** An imported 3D LUT */

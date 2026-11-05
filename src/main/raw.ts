@@ -19,8 +19,9 @@ export const RAW_PROXY_EDGE = 2560
 /** Base exposure when a RAW has no embedded JPEG to compare with */
 const DEFAULT_BASELINE = 1
 /**
- * Header: magic 'DRL2', width, height (uint32 LE), then float32 LE: base exposure (EV),
- * rgbCam (9), preMul (3), asShot (3), decoded (3)
+ * Header: magic 'DRL3', width, height (uint32 LE), then float32 LE: base exposure (EV),
+ * rgbCam (9), preMul (3), asShot (3), decoded (3); then the camera name: length (uint16 LE)
+ * and UTF-8 bytes, padded to an even length so the 16-bit pixels that follow stay aligned
  */
 const HEADER = 12 + 4 * 19
 
@@ -34,6 +35,8 @@ export interface LinearImage {
   /** Camera RGB, 16 bits per channel, linear light, top row first */
   data: Uint16Array
   color: RawColor
+  /** "Make Model" as LibRaw names it (and Adobe names its camera profiles) */
+  camera: string
 }
 
 /** White balance sliders of the photo; only a full-size decode uses them */
@@ -44,10 +47,29 @@ export interface RawWhite {
 
 // Decodes hold a lot of memory; one at a time is enough for an editor and a render worker
 let busy: Promise<unknown> = Promise.resolve()
+let running = 0
+let stopping = false
 function oneAtATime<T>(job: () => Promise<T>): Promise<T> {
-  const next = busy.then(job, job)
+  const run = (): Promise<T> => {
+    if (stopping) return Promise.reject(new Error('The app is quitting'))
+    running++
+    return job().finally(() => running--)
+  }
+  const next = busy.then(run, run)
   busy = next.catch(() => undefined)
   return next
+}
+
+/** True while LibRaw decodes a photo (or one waits for its turn) */
+export const rawBusy = (): boolean => running > 0
+
+/**
+ * Starts no new decodes and waits for the running one, at most `timeoutMs`. LibRaw works on its
+ * own thread; if the app quits under it, the addon aborts the whole process ("quit unexpectedly").
+ */
+export function stopRaw(timeoutMs: number): Promise<void> {
+  stopping = true
+  return Promise.race([busy.then(() => undefined), new Promise<void>((r) => setTimeout(r, timeoutMs))])
 }
 
 const MAX_PROXIES = 4
@@ -142,7 +164,9 @@ async function decode(file: string, key: string, proxy: boolean, white: RawWhite
       width = out.info.width
       height = out.info.height
     }
-    return { width, height, baseline, data, color: { ...color, decoded: multipliers } }
+    const advanced = await raw.getAdvancedMetadata()
+    const model = [advanced.normalizedMake, advanced.normalizedModel].filter(Boolean).join(' ')
+    return { width, height, baseline, data, color: { ...color, decoded: multipliers }, camera: model }
   } finally {
     await raw.close()
   }
@@ -191,10 +215,14 @@ async function embeddedMean(raw: LibRaw): Promise<number | null> {
 /** The decode as one binary: HEADER, then the pixels (what the photo:// protocol sends) */
 export function encodeLinear(img: LinearImage): Buffer {
   const head = Buffer.alloc(HEADER)
-  head.write('DRL2', 0, 'latin1')
+  head.write('DRL3', 0, 'latin1')
   head.writeUInt32LE(img.width, 4)
   head.writeUInt32LE(img.height, 8)
   const { rgbCam, preMul, asShot, decoded } = img.color
   ;[img.baseline, ...rgbCam, ...preMul, ...asShot, ...decoded].forEach((v, i) => head.writeFloatLE(v, 12 + i * 4))
-  return Buffer.concat([head, Buffer.from(img.data.buffer, img.data.byteOffset, img.data.byteLength)])
+  const name = Buffer.from(img.camera.slice(0, 200), 'utf8')
+  const len = Buffer.alloc(2)
+  len.writeUInt16LE(name.length)
+  const pad = Buffer.alloc(name.length % 2)
+  return Buffer.concat([head, len, name, pad, Buffer.from(img.data.buffer, img.data.byteOffset, img.data.byteLength)])
 }

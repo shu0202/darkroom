@@ -1,6 +1,8 @@
 import type { RenderJob, RenderResult } from '../../shared/types'
 import { EditPipeline } from './lib/gl/pipeline'
-import { loadSource, sourceSize } from './lib/gl/source'
+import { isLinear, loadSource, sourceSize, type EditSource } from './lib/gl/source'
+import { loadCameraProfile } from './lib/cameraProfiles'
+import { dcpName } from '../../shared/edits'
 import { loadLut } from './lib/luts'
 
 // Runs in the hidden render worker window (index.html#render-worker): renders jobs from the
@@ -14,12 +16,13 @@ export function startRenderWorker(): void {
   let pipeline = new EditPipeline(canvas)
   // The editor proxy of the last preview stays loaded: thumbnails of one photo come in a row
   let loaded: string | null = null
+  let source: EditSource | null = null
 
   const run = async (job: RenderJob): Promise<RenderResult> => {
     if (loaded !== job.url) {
       loaded = null
       // Photos load as images; RAW files as the 16-bit linear LibRaw decode
-      const source = await loadSource(job.url)
+      source = await loadSource(job.url)
       const [w, h] = sourceSize(source)
       const max = pipeline.maxTextureSize
       if (w > max || h > max) {
@@ -29,8 +32,10 @@ export function startRenderWorker(): void {
       loaded = job.url
     }
 
-    // The pipeline renders synchronously, so the photo's LUT must be loaded first
+    // The pipeline renders synchronously, so the photo's LUT and camera profile must be loaded first
     if (job.params.profile.lut) await loadLut(job.params.profile.lut)
+    const profile = dcpName(job.params.profile.camera)
+    if (profile && source && isLinear(source)) await loadCameraProfile(source.camera, profile)
 
     if (job.kind === 'preview') {
       pipeline.render(job.params)
@@ -63,6 +68,7 @@ export function startRenderWorker(): void {
           canvas = document.createElement('canvas')
           pipeline = new EditPipeline(canvas)
           loaded = null
+          source = null
         }
       })
   })

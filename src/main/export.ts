@@ -4,7 +4,7 @@ import sharp from 'sharp'
 import { defaultParams } from '../shared/edits'
 import { EXPORT_TEMPLATES, type ExportOptions, type RenderChunk } from '../shared/types'
 import { assertAllowed, rootFor } from './access'
-import { extOf, kindOf } from './formats'
+import { kindOfFile } from './formats'
 import { renderSourceUrl } from './edited'
 import { renderExport } from './renderWorker'
 import { jpegToPdf } from './pdf'
@@ -71,7 +71,7 @@ async function writeNew(dir: string, base: string, ext: string, data: Buffer): P
  */
 export async function exportPhoto(photo: unknown, rawOptions: unknown, progress: (p: number) => void): Promise<string> {
   const file = assertAllowed(photo)
-  const kind = kindOf(extOf(file))
+  const kind = await kindOfFile(file)
   if (!kind) throw new Error('This file type cannot be exported')
   const opts = readOptions(rawOptions)
   const dir = exportFolder(file, opts.folder)

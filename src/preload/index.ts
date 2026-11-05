@@ -57,7 +57,9 @@ const api: DarkroomApi = {
   listLuts: () => ipcRenderer.invoke('luts:list'),
   importLuts: () => ipcRenderer.invoke('luts:import'),
   readLut: (id) => ipcRenderer.invoke('luts:read', id),
-  revealLuts: () => ipcRenderer.invoke('luts:reveal')
+  revealLuts: () => ipcRenderer.invoke('luts:reveal'),
+  cameraProfiles: (camera) => ipcRenderer.invoke('profiles:list', camera),
+  readCameraProfile: (camera, name) => ipcRenderer.invoke('profiles:read', camera, name)
 }
 
 contextBridge.exposeInMainWorld('api', api)

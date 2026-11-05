@@ -121,7 +121,15 @@ export interface Effects {
 
 /** Base look for RAW files, like Lightroom's Adobe Color / Adobe Neutral; other photos already have one */
 export const CAMERA_PROFILES = ['color', 'neutral', 'linear'] as const
-export type CameraProfile = (typeof CAMERA_PROFILES)[number]
+/**
+ * A built-in profile, or `dcp:<profile name>`: a camera profile (.dcp) that Adobe software installed
+ * on this computer, for example "dcp:Adobe Standard" or "dcp:Camera Portrait". By name, so a preset
+ * picks the same profile for another camera; a photo whose camera has no such profile shows 'color'.
+ */
+export type CameraProfile = (typeof CAMERA_PROFILES)[number] | `dcp:${string}`
+
+/** The DCP profile name in a CameraProfile, or null for a built-in one */
+export const dcpName = (camera: CameraProfile): string | null => (camera.startsWith('dcp:') ? camera.slice(4) : null)
 
 export interface Profile {
   /** RAW only: the camera's color matrix plus this tone curve (linear = none) */
@@ -297,7 +305,11 @@ export function normalizeParams(raw: unknown): EditParams {
   const prof = obj(p.profile)
   return {
     profile: {
-      camera: (CAMERA_PROFILES as readonly unknown[]).includes(prof.camera) ? (prof.camera as CameraProfile) : 'color',
+      camera:
+        (CAMERA_PROFILES as readonly unknown[]).includes(prof.camera) ||
+        (typeof prof.camera === 'string' && /^dcp:[^\u0000-\u001f]{1,120}$/.test(prof.camera))
+          ? (prof.camera as CameraProfile)
+          : 'color',
       lut: typeof prof.lut === 'string' && /^[\w .-]{1,100}$/.test(prof.lut) && !prof.lut.startsWith('.') ? prof.lut : null,
       lutAmount: clamp(prof.lutAmount, 0, 200, 100)
     },

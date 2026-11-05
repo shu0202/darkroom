@@ -12,6 +12,8 @@ export interface LinearSource {
   /** Camera RGB, 0–65535, linear light, top row first */
   data: Uint16Array
   color: RawColor
+  /** "Make Model", to find the camera's profiles */
+  camera: string
 }
 
 export type EditSource = HTMLImageElement | LinearSource
@@ -23,8 +25,9 @@ export const sourceSize = (s: EditSource): [number, number] =>
   isLinear(s) ? [s.width, s.height] : [s.naturalWidth, s.naturalHeight]
 
 /**
- * Reads a photo://raw/ response: 'DRL2', width, height (uint32 LE), then float32 LE: base exposure,
- * rgbCam (9), preMul (3), asShot (3), decoded (3); then the pixels (see src/main/raw.ts)
+ * Reads a photo://raw/ response: 'DRL3', width, height (uint32 LE), then float32 LE: base exposure,
+ * rgbCam (9), preMul (3), asShot (3), decoded (3); the camera name (uint16 LE length, UTF-8, padded
+ * to even); then the pixels (see src/main/raw.ts)
  */
 export async function loadLinear(url: string, signal?: AbortSignal): Promise<LinearSource> {
   const res = await fetch(url, { signal })
@@ -32,7 +35,7 @@ export async function loadLinear(url: string, signal?: AbortSignal): Promise<Lin
   const buf = await res.arrayBuffer()
   const view = new DataView(buf)
   const HEADER = 12 + 4 * 19
-  if (buf.byteLength < HEADER || String.fromCharCode(...new Uint8Array(buf, 0, 4)) !== 'DRL2') throw new Error('Not a RAW decode')
+  if (buf.byteLength < HEADER + 2 || String.fromCharCode(...new Uint8Array(buf, 0, 4)) !== 'DRL3') throw new Error('Not a RAW decode')
   const width = view.getUint32(4, true)
   const height = view.getUint32(8, true)
   const f = Array.from({ length: 19 }, (_, i) => view.getFloat32(12 + i * 4, true))
@@ -42,8 +45,10 @@ export async function loadLinear(url: string, signal?: AbortSignal): Promise<Lin
     asShot: f.slice(13, 16) as Vec3,
     decoded: f.slice(16, 19) as Vec3
   }
-  const data = new Uint16Array(buf, HEADER, width * height * 3)
-  return { width, height, baseline: f[0], data, color }
+  const nameLength = view.getUint16(HEADER, true)
+  const camera = new TextDecoder().decode(new Uint8Array(buf, HEADER + 2, nameLength))
+  const data = new Uint16Array(buf, HEADER + 2 + nameLength + (nameLength % 2), width * height * 3)
+  return { width, height, baseline: f[0], data, color, camera }
 }
 
 /** Every pixel at the same place as an image; plain images load through an <img>, RAW decodes through fetch */
@@ -70,5 +75,5 @@ export function shrinkLinear(src: LinearSource, edge: number): LinearSource {
         for (let dy = 0; dy < step; dy++) for (let dx = 0; dx < step; dx++) sum += src.data[((y * step + dy) * src.width + x * step + dx) * 3 + c]
         data[(y * width + x) * 3 + c] = sum / (step * step)
       }
-  return { width, height, baseline: src.baseline, data, color: src.color }
+  return { width, height, baseline: src.baseline, data, color: src.color, camera: src.camera }
 }

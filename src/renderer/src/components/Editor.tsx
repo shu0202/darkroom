@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { CAMERA_PROFILES, defaultEffects, defaultParams, MIX_RANGES, sameParams, type CameraProfile, type MixRange, type EditParams } from '../../../shared/edits'
+import { CAMERA_PROFILES, dcpName, defaultEffects, defaultParams, MIX_RANGES, sameParams, type CameraProfile, type MixRange, type EditParams } from '../../../shared/edits'
 import { applyPreset, type Preset } from '../../../shared/presets'
 import type { MediaEntry } from '../../../shared/types'
 import { originalThumbUrl, proxyUrl, rawUrl } from '../lib/format'
@@ -20,8 +20,9 @@ import { setHistoryHandler } from '../lib/history'
 import { useEdits, type SaveStatus } from '../lib/useEdits'
 import { applyPresetAmount, errorText, usePresets } from '../lib/presets'
 import { loadLut, useLuts } from '../lib/luts'
+import { loadCameraProfile, useCameraProfiles } from '../lib/cameraProfiles'
 import { usePresetThumbs } from '../lib/presetThumbs'
-import { loadLinear, sourceSize, type EditSource } from '../lib/gl/source'
+import { isLinear, loadLinear, sourceSize, type EditSource } from '../lib/gl/source'
 import { usePanZoom } from '../lib/zoom'
 
 const mod = navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl'
@@ -273,6 +274,19 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
     }, HISTOGRAM_DELAY_MS)
     return () => clearTimeout(t)
   }, [params, compare, ready, cropping, preview, hoverPreset, tool, sourceImg, lutReady])
+
+  // RAW: the camera profiles that Adobe software installed for this camera
+  const sourceCamera = sourceImg && isLinear(sourceImg) ? sourceImg.camera : null
+  const cameraProfiles = useCameraProfiles(sourceCamera)
+  const wantedProfile = dcpName((hoverPreset && tool === 'presets' ? hoverPreset.params.profile?.camera : null) ?? params.profile.camera)
+  useEffect(() => {
+    if (!wantedProfile || !sourceCamera) return
+    let alive = true
+    void loadCameraProfile(sourceCamera, wantedProfile).then(() => alive && setLutReady(`profile|${wantedProfile}`))
+    return () => {
+      alive = false
+    }
+  }, [wantedProfile, sourceCamera])
 
   // The pipeline renders synchronously: load the photo's LUT (and a hovered preset's) before it is needed
   const wantedLut = (hoverPreset && tool === 'presets' ? hoverPreset.params.profile?.lut : null) ?? params.profile.lut
@@ -670,17 +684,39 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
               {/* Grouped like Lightroom's Edit panel: Profile, Light, Color, Effects (Detail and Optics later); geometry is in the Crop tool */}
               <Section title="Profile" onReset={isDefaultGroup('profile') ? undefined : () => resetGroup('profile')}>
                 {file.kind === 'raw' && (
-                  <label className="profile-row" title="The camera's color matrix plus a base tone curve. Linear: no curve, for your own.">
+                  <label
+                    className="profile-row"
+                    title="Darkroom: the camera's color matrix plus a base tone curve (Linear: no curve). Adobe and Camera Matching: camera profiles installed by Lightroom, Camera Raw or the free Adobe DNG Converter."
+                  >
                     <span>Camera</span>
                     <select
                       value={params.profile.camera}
                       onChange={(e) => commit({ ...params, profile: { ...params.profile, camera: e.target.value as CameraProfile } }, 'Camera Profile')}
                     >
-                      {CAMERA_PROFILES.map((c) => (
-                        <option key={c} value={c}>
-                          {c === 'color' ? 'Color' : c === 'neutral' ? 'Neutral' : 'Linear'}
-                        </option>
-                      ))}
+                      <optgroup label="Darkroom">
+                        {CAMERA_PROFILES.map((c) => (
+                          <option key={c} value={c}>
+                            {c === 'color' ? 'Color' : c === 'neutral' ? 'Neutral' : 'Linear'}
+                          </option>
+                        ))}
+                      </optgroup>
+                      {(['Adobe', 'Camera Matching', 'Custom'] as const).map((group) => {
+                        const items = cameraProfiles.filter((p) => p.group === group)
+                        return (
+                          items.length > 0 && (
+                            <optgroup key={group} label={group}>
+                              {items.map((p) => (
+                                <option key={p.name} value={`dcp:${p.name}`}>
+                                  {p.name}
+                                </option>
+                              ))}
+                            </optgroup>
+                          )
+                        )
+                      })}
+                      {dcpName(params.profile.camera) && !cameraProfiles.some((p) => `dcp:${p.name}` === params.profile.camera) && (
+                        <option value={params.profile.camera}>{dcpName(params.profile.camera)} (not installed: shows Color)</option>
+                      )}
                     </select>
                   </label>
                 )}

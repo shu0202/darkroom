@@ -28,3 +28,17 @@ Personal photo browser and editor (Electron + React + TypeScript).
 
 Thumbnails and previews are cached in the app's user-data folder (`cache/`).
 Folder labels are kept in the same folder, in `labels.json`, keyed by the absolute folder path.
+
+## Camera profiles (DCP)
+
+For RAW files, the **Camera** menu in the editor's Profile section lists Adobe camera profiles
+(Adobe Standard, Camera Matching such as Camera Standard / Portrait / Monochrome) when Adobe
+software has installed them on this computer: Lightroom Classic, Camera Raw, or the free
+[Adobe DNG Converter](https://helpx.adobe.com/camera-raw/digital-negative.html). Your own `.dcp`
+files go in `~/Library/Application Support/Adobe/CameraRaw/CameraProfiles` (Windows:
+`%APPDATA%\Adobe\CameraRaw\CameraProfiles`).
+
+Darkroom reads these files where Adobe installed them. It does not include, copy or share any
+Adobe profile; do not add `.dcp` files to this repository.
+
+This product includes DNG technology under license by Adobe.

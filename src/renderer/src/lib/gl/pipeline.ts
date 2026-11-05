@@ -1,8 +1,12 @@
 import { defaultParams, MAX_POINT_COLORS, MIX_RANGES, type ColorWheel, type EditParams } from '../../../../shared/edits'
 import { curvesLut, LUT_SIZE, makeCurve } from '../curves'
 import { getLut } from '../luts'
+import { getCameraProfile } from '../cameraProfiles'
 import type { Cube } from '../../../../shared/cube'
-import { rawColorMatrix, type RawColor } from '../../../../shared/rawColor'
+import type { CameraProfileData } from '../../../../shared/dcp'
+import { dcpName } from '../../../../shared/edits'
+import { apply, rawColorMatrix, type RawColor } from '../../../../shared/rawColor'
+import { dcpSetup, hueSatTexture, matchExposure, PROPHOTO_TO_SRGB } from './dcpColor'
 import { hueOffset, pointRef, toGl, whiteBalanceMatrix } from './color'
 import { frameSize, outputSize, warpMatrix } from './geometry'
 import type { EditSource } from './source'
@@ -35,6 +39,22 @@ type Uniform =
   | { kind: 'table'; key: string; size: number; build(): Float32Array }
   /** A 3D LUT (imported .cube), uploaded as a 3D texture once per `key`; null = none */
   | { kind: 'lut3d'; key: string; cube: Cube | null }
+  /** Any RGB 3D table (a camera profile's hue / saturation map), uploaded once per `key`; key 'none' = empty */
+  | { kind: 'volume'; key: string; build(): Volume }
+
+interface Volume {
+  width: number
+  height: number
+  depth: number
+  /** RGB float, x fastest */
+  data: Float32Array
+}
+
+/** A loaded camera profile for the photo, and a key for its GPU tables */
+interface LoadedDcp {
+  key: string
+  data: CameraProfileData
+}
 
 /** What a pass may need besides the parameters */
 interface RenderContext {
@@ -50,6 +70,35 @@ interface RenderContext {
   /** RAW only: base exposure in EV, and the camera's matrix and white balance (null for images) */
   baseline: number
   raw: RawColor | null
+  /** RAW only: "Make Model", to find its camera profiles */
+  camera: string
+  /** Base exposure for a camera profile with its own tone curve (matched to the camera's JPEG) */
+  matchedExposure(profile: LoadedDcp): number
+}
+
+/** Entries of a DCP tone curve table: the curve is on linear values, so it needs fine steps near black */
+const DCP_CURVE_TABLE = 4096
+
+/** The photo's DCP camera profile, when one is chosen and installed for its camera */
+function dcpOf(p: EditParams, camera: string): LoadedDcp | null {
+  const name = dcpName(p.profile.camera)
+  const data = name ? getCameraProfile(camera, name) : null
+  return data && name ? { key: `${camera}|${name}`, data } : null
+}
+
+/** A DCP tone curve as a function (straight line between the profile's many points) */
+function dcpToneCurve(points: number[] | null): (x: number) => number {
+  if (!points) return (x) => x
+  return (x) => {
+    if (x <= points[0]) return points[1]
+    for (let i = 2; i < points.length; i += 2) {
+      if (x <= points[i]) {
+        const t = (x - points[i - 2]) / (points[i] - points[i - 2] || 1)
+        return points[i - 1] + t * (points[i + 1] - points[i - 1])
+      }
+    }
+    return points[points.length - 1]
+  }
 }
 
 /**
@@ -138,15 +187,65 @@ export const PASSES: PassDef[] = [
   {
     name: 'develop',
     frag: `${HEAD}
-uniform mat3 uWhite;      // images: white balance; RAW: white balance in camera space × the camera's matrix
+precision highp sampler3D;
+uniform mat3 uWhite;      // images: white balance; RAW: white balance in camera space × the camera's matrix (DCP: to ProPhoto)
 uniform float uGain;
-uniform float uProfile;   // 1 = RAW with a camera profile: highlight shoulder and base tone curve
+uniform float uProfile;   // 1 = built-in camera profile: highlight shoulder and base tone curve (on sRGB)
 uniform float uProfileSat;
 uniform sampler2D uProfileCurve;
+uniform float uDcp;       // 1 = DCP camera profile: hue / saturation map, look table and tone curve in ProPhoto
+uniform sampler3D uHueSat;
+uniform vec4 uHueSatDims; // hues, saturations, values, 1 = value axis sRGB-encoded
+uniform sampler3D uLook;
+uniform vec4 uLookDims;
+uniform float uDcpCurveOn;
+uniform sampler2D uDcpCurve;
+uniform mat3 uFromProPhoto;
 const float KNEE = 0.8;
 const float CURVE_SIZE = ${PROFILE_TABLE}.0;
+const float DCP_CURVE_SIZE = ${DCP_CURVE_TABLE}.0;
+float enc(float v) { return v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1.0 / 2.4) - 0.055; }
+float dec(float v) { return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4); }
+// A DNG hue / saturation / value table (DNG spec: HueSatMap, LookTable), with hue in 0–6
+vec3 hueSat(vec3 c, sampler3D table, vec4 dims) {
+  float v = max(c.r, max(c.g, c.b));
+  float gap = v - min(c.r, min(c.g, c.b));
+  float h = 0.0;
+  float s = 0.0;
+  if (gap > 1e-8) {
+    if (c.r == v) h = mod((c.g - c.b) / gap, 6.0);
+    else if (c.g == v) h = 2.0 + (c.b - c.r) / gap;
+    else h = 4.0 + (c.r - c.g) / gap;
+    s = gap / v;
+  }
+  float vi = dims.w > 0.5 ? enc(clamp(v, 0.0, 1.0)) : clamp(v, 0.0, 1.0);
+  vec3 at = vec3((s * (dims.y - 1.0) + 0.5) / dims.y, (h / 6.0 * dims.x + 0.5) / (dims.x + 1.0), dims.z > 1.0 ? (vi * (dims.z - 1.0) + 0.5) / dims.z : 0.5);
+  vec3 m = texture(table, at).rgb; // hue shift (degrees), saturation scale, value scale
+  h = mod(h + m.x * 6.0 / 360.0, 6.0);
+  s = clamp(s * m.y, 0.0, 1.0);
+  v = dims.w > 0.5 ? dec(clamp(vi * m.z, 0.0, 1.0)) : v * m.z;
+  vec3 k = clamp(abs(mod(h + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
+  return v * mix(vec3(1.0), k, s);
+}
+float dcpCurve(float x) { return texture(uDcpCurve, vec2(clamp(x, 0.0, 1.0) * (DCP_CURVE_SIZE - 1.0) / DCP_CURVE_SIZE + 0.5 / DCP_CURVE_SIZE, 0.5)).r; }
 void main() {
   vec3 c = uWhite * texture(uInput, vUv).rgb * uGain;
+  if (uDcp > 0.5) {
+    c = max(c, 0.0);
+    if (uHueSatDims.x > 0.0) c = hueSat(c, uHueSat, uHueSatDims);
+    if (uLookDims.x > 0.0) c = hueSat(c, uLook, uLookDims);
+    if (uDcpCurveOn > 0.5) {
+      // Adobe's RGB tone method: the curve on the largest and smallest channel, the middle one in
+      // proportion, so hues stay where they are
+      c = clamp(c, 0.0, 1.0);
+      float hi = max(c.r, max(c.g, c.b));
+      float lo = min(c.r, min(c.g, c.b));
+      float fh = dcpCurve(hi);
+      float fl = dcpCurve(lo);
+      c = hi > lo ? fl + (fh - fl) * (c - lo) / (hi - lo) : vec3(fh);
+    }
+    c = uFromProPhoto * c;
+  }
   if (uProfile > 0.5) {
     // Shoulder: unchanged below the knee; above it, approaches 1 with the same slope at the knee
     vec3 over = max(c - KNEE, 0.0) / (1.0 - KNEE);
@@ -162,30 +261,62 @@ void main() {
   outColor = vec4(c, 1.0);
 }`,
     uniforms: (p, ctx) => {
-      const profile = ctx.raw && p.profile.camera !== 'linear' ? PROFILE_CURVES[p.profile.camera] : null
+      const wb = p.whiteBalance
+      const dcpProfile = ctx.raw && ctx.camera ? dcpOf(p, ctx.camera) : null
+      const dcp = dcpProfile && ctx.raw ? dcpSetup(dcpProfile.data, ctx.raw, wb.temperature, wb.tint) : null
+      // A DCP without a tone curve (Adobe Standard) gets the built-in Color curve, as Adobe adds its own default curve
+      const builtIn =
+        ctx.raw && (dcp ? !dcpProfile!.data.toneCurve : p.profile.camera !== 'linear')
+          ? PROFILE_CURVES[dcp ? 'color' : p.profile.camera === 'neutral' ? 'neutral' : 'color']
+          : null
+      const builtInName = builtIn === PROFILE_CURVES.neutral ? 'neutral' : 'color'
+      // The profile's own tone curve brightens by itself, so its exposure is matched to the camera's JPEG again
+      const base = dcp && dcpProfile!.data.toneCurve ? ctx.matchedExposure(dcpProfile!) : ctx.baseline
+      const hs = dcpProfile?.data.hueSatMap1 ?? null
+      const look = dcpProfile?.data.lookTable ?? null
+      const dims = (m: typeof hs): Uniform => ({ kind: '4f', value: m ? [m.hues, m.sats, m.vals, m.srgb ? 1 : 0] : [0, 1, 1, 0] })
+      const weight = dcp ? Math.round(dcp.weight * 50) / 50 : 0
       return {
         uWhite: {
           kind: 'mat3',
-          value: toGl(
-            ctx.raw
-              ? rawColorMatrix(ctx.raw, p.whiteBalance.temperature, p.whiteBalance.tint)
-              : whiteBalanceMatrix(p.whiteBalance.temperature, p.whiteBalance.tint)
-          )
+          value: toGl(dcp ? dcp.toProPhoto : ctx.raw ? rawColorMatrix(ctx.raw, wb.temperature, wb.tint) : whiteBalanceMatrix(wb.temperature, wb.tint))
         },
-        uGain: f(Math.pow(2, p.tone.exposure + ctx.baseline)),
-        uProfile: f(profile ? 1 : 0),
-        uProfileSat: f(profile?.saturation ?? 1),
+        uGain: f(Math.pow(2, p.tone.exposure + base)),
+        uProfile: f(builtIn ? 1 : 0),
+        uProfileSat: f(builtIn?.saturation ?? 1),
         uProfileCurve: {
           kind: 'table',
-          key: profile ? p.profile.camera : 'none',
+          key: builtIn ? builtInName : 'none',
           size: PROFILE_TABLE,
           build: () => {
-            const curve = makeCurve(profile?.points ?? [[0, 0], [1, 1]])
+            const curve = makeCurve(builtIn?.points ?? [[0, 0], [1, 1]])
             const out = new Float32Array(PROFILE_TABLE * 4)
             for (let i = 0; i < PROFILE_TABLE; i++) out[i * 4] = curve(i / (PROFILE_TABLE - 1))
             return out
           }
-        }
+        },
+        uDcp: f(dcp ? 1 : 0),
+        uHueSat: {
+          kind: 'volume',
+          key: hs && dcpProfile ? `hs|${dcpProfile.key}|${weight}` : 'none',
+          build: () => hueSatTexture(hs!, dcpProfile!.data.hueSatMap2, weight)
+        },
+        uHueSatDims: dims(hs),
+        uLook: { kind: 'volume', key: look && dcpProfile ? `look|${dcpProfile.key}` : 'none', build: () => hueSatTexture(look!, null, 1) },
+        uLookDims: dims(look),
+        uDcpCurveOn: f(dcpProfile?.data.toneCurve ? 1 : 0),
+        uDcpCurve: {
+          kind: 'table',
+          key: dcpProfile?.data.toneCurve ? dcpProfile.key : 'none',
+          size: DCP_CURVE_TABLE,
+          build: () => {
+            const curve = dcpToneCurve(dcpProfile?.data.toneCurve ?? null)
+            const out = new Float32Array(DCP_CURVE_TABLE * 4)
+            for (let i = 0; i < DCP_CURVE_TABLE; i++) out[i * 4] = curve(i / (DCP_CURVE_TABLE - 1))
+            return out
+          }
+        },
+        uFromProPhoto: { kind: 'mat3', value: toGl(PROPHOTO_TO_SRGB) }
       }
     }
   },
@@ -556,6 +687,10 @@ export class EditPipeline {
   private targets: Target[] = []
   private tables = new Map<string, { key: string; texture: WebGLTexture }>()
   private cubes = new Map<string, WebGLTexture>()
+  /** RAW sources: a few thousand pixels (0–1) for matching a camera profile's exposure */
+  private samples: Float32Array | null = null
+  private exposures = new Map<string, number>()
+  private camera = ''
   private histogramProgram: Program | null = null
   private histogramTarget: (Target & { width: number; height: number }) | null = null
   private outputTarget: (Target & { width: number; height: number }) | null = null
@@ -597,6 +732,13 @@ export class EditPipeline {
       this.height = height
       this.baseline = source.baseline
       this.rawColor = source.color
+      this.camera = source.camera
+      this.exposures.clear()
+      // About 4,000 pixels spread over the photo
+      const step = Math.max(1, Math.floor((width * height) / 4096))
+      const samples: number[] = []
+      for (let i = 0; i < width * height; i += step) samples.push(source.data[i * 3] / 65535, source.data[i * 3 + 1] / 65535, source.data[i * 3 + 2] / 65535)
+      this.samples = Float32Array.from(samples)
       // 16-bit normalized when the GPU has it, else half floats (both keep all of the decode's range)
       const norm16 = gl.getExtension('EXT_texture_norm16') as { RGB16_EXT: number } | null
       const data = norm16 ? source.data : toHalf(source.data)
@@ -614,6 +756,9 @@ export class EditPipeline {
       this.height = image instanceof HTMLImageElement ? image.naturalHeight : image.height
       this.baseline = 0
       this.rawColor = null
+      this.camera = ''
+      this.samples = null
+      this.exposures.clear()
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true)
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, image)
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
@@ -758,7 +903,9 @@ export class EditPipeline {
       outHeight: outH,
       preview: opts.preview ?? null,
       baseline: this.baseline,
-      raw: this.rawColor
+      raw: this.rawColor,
+      camera: this.camera,
+      matchedExposure: (profile) => this.matchedExposure(profile)
     }
     gl.viewport(0, 0, this.width, this.height)
     gl.bindVertexArray(this.vao)
@@ -786,9 +933,9 @@ export class EditPipeline {
         else if (u.kind === '1fv') gl.uniform1fv(loc, u.value)
         else if (u.kind === '3fv') gl.uniform3fv(loc, u.value)
         else if (u.kind === 'mat3') gl.uniformMatrix3fv(loc, false, u.value)
-        else if (u.kind === 'lut3d') {
+        else if (u.kind === 'lut3d' || u.kind === 'volume') {
           gl.activeTexture(gl.TEXTURE0 + unit)
-          gl.bindTexture(gl.TEXTURE_3D, this.lut3d(u))
+          gl.bindTexture(gl.TEXTURE_3D, u.kind === 'lut3d' ? this.lut3d(u) : this.volume(u.key, u.build))
           gl.uniform1i(loc, unit++)
         } else {
           gl.activeTexture(gl.TEXTURE0 + unit)
@@ -871,26 +1018,52 @@ export class EditPipeline {
   /** Returns the texture for a lookup table, rebuilding it only when its key changed. */
   /** The LUT's 3D texture, made once per LUT; an identity 2 × 2 × 2 LUT when there is none */
   private lut3d(u: Extract<Uniform, { kind: 'lut3d' }>): WebGLTexture {
+    // Red changes fastest in a .cube file, as x does in a 3D texture
+    return this.volume(`lut|${u.key}`, () => {
+      const size = u.cube?.size ?? 2
+      const data = u.cube?.data ?? new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1])
+      return { width: size, height: size, depth: size, data }
+    })
+  }
+
+  /** A 3D texture, made once per key; a few are kept, so switching LUTs or profiles does not upload them again */
+  private volume(key: string, build: () => Volume): WebGLTexture {
     const { gl } = this
-    const have = this.cubes.get(u.key)
+    const have = this.cubes.get(key)
     if (have) return have
     const t = gl.createTexture()!
     gl.bindTexture(gl.TEXTURE_3D, t)
     for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) gl.texParameteri(gl.TEXTURE_3D, p, gl.CLAMP_TO_EDGE)
     gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
     gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-    const size = u.cube?.size ?? 2
-    const data = u.cube?.data ?? new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1])
-    // Red changes fastest in a .cube file, as x does in a 3D texture
-    gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGB16F, size, size, size, 0, gl.RGB, gl.FLOAT, data)
-    // Keep a few: switching between LUTs in the editor should not upload them again
-    if (this.cubes.size >= 4) {
+    const v: Volume = key.endsWith('none') ? { width: 2, height: 2, depth: 2, data: new Float32Array(24) } : build()
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGB16F, v.width, v.height, v.depth, 0, gl.RGB, gl.FLOAT, v.data)
+    if (this.cubes.size >= 8) {
       const [oldest, tex] = this.cubes.entries().next().value!
       gl.deleteTexture(tex)
       this.cubes.delete(oldest)
     }
-    this.cubes.set(u.key, t)
+    this.cubes.set(key, t)
     return t
+  }
+
+  /** Base exposure for a camera profile with a tone curve, matched to the camera's JPEG brightness; cached per profile */
+  private matchedExposure(profile: LoadedDcp): number {
+    const have = this.exposures.get(profile.key)
+    if (have !== undefined) return have
+    const raw = this.rawColor
+    if (!raw || !this.samples) return this.baseline
+    // What the camera's JPEG looks like: the plain decode's brightness, raised by the base exposure
+    const asShot = rawColorMatrix(raw, 0, 0)
+    let sum = 0
+    for (let i = 0; i < this.samples.length; i += 3) {
+      const [r, g, b] = apply(asShot, [this.samples[i], this.samples[i + 1], this.samples[i + 2]])
+      sum += 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    const target = (sum / (this.samples.length / 3)) * Math.pow(2, this.baseline)
+    const ev = matchExposure(this.samples, dcpSetup(profile.data, raw, 0, 0).toProPhoto, dcpToneCurve(profile.data.toneCurve), target)
+    this.exposures.set(profile.key, ev)
+    return ev
   }
 
   private table(id: string, u: Extract<Uniform, { kind: 'table' }>): WebGLTexture {
@@ -948,7 +1121,7 @@ export class EditPipeline {
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
       throw new Error(`Pass "${def.name}" does not link: ${gl.getProgramInfoLog(program)}`)
     }
-    const names = Object.keys(def.uniforms(defaultParams(), { width: 1, height: 1, fullFrame: false, outWidth: 1, outHeight: 1, preview: null, baseline: 0, raw: null }))
+    const names = Object.keys(def.uniforms(defaultParams(), { width: 1, height: 1, fullFrame: false, outWidth: 1, outHeight: 1, preview: null, baseline: 0, raw: null, camera: '', matchedExposure: () => 0 }))
     return {
       def,
       program,

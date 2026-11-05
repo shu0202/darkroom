@@ -2,7 +2,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { FolderEntry, FolderListing, MediaEntry } from '../shared/types'
 import { assertAllowed, rootFor } from './access'
-import { extOf, kindOf } from './formats'
+import { extOf, kindOf, kindOfFile } from './formats'
 import { loadLabels } from './labels'
 import { SIDECAR_SUFFIX } from './sidecar'
 
@@ -28,16 +28,15 @@ export async function listFolder(dir: unknown): Promise<FolderListing> {
     }
     if (!d.isFile()) continue
     const ext = extOf(d.name)
-    const kind = kindOf(ext)
-    if (!kind) continue
+    if (!kindOf(ext)) continue
     const edited = names.has(d.name + SIDECAR_SUFFIX)
     pending.push(
-      Promise.all([fs.stat(full), edited ? fs.stat(full + SIDECAR_SUFFIX).catch(() => null) : null]).then(
-        ([s, e]) => ({
+      Promise.all([fs.stat(full), edited ? fs.stat(full + SIDECAR_SUFFIX).catch(() => null) : null, kindOfFile(full)]).then(
+        ([s, e, kind]) => ({
           name: d.name,
           path: full,
           ext,
-          kind,
+          kind: kind!,
           size: s.size,
           mtimeMs: s.mtimeMs,
           edited,
