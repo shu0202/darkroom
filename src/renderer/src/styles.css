@@ -1682,3 +1682,19 @@ input[type='range']:focus-visible::-webkit-slider-thumb {
   border-radius: 6px;
   padding: 4px 6px;
 }
+.selection-amount {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.selection-amount input {
+  width: 110px;
+  accent-color: var(--accent);
+}
+.selection-amount-value {
+  width: 26px;
+  color: var(--text);
+  text-align: right;
+}

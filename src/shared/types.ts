@@ -165,8 +165,8 @@ export interface DarkroomApi {
   importPresets(): Promise<{ imported: number; skipped: number } | null>
   /** Opens the presets folder in Finder / Explorer */
   revealPresets(): Promise<void>
-  /** Applies a preset to the saved edits of each photo */
-  applyPreset(id: string, paths: string[]): Promise<PresetApplied[]>
+  /** Applies a preset to the saved edits of each photo, at `amount` percent (0–200, default 100) */
+  applyPreset(id: string, paths: string[], amount?: number): Promise<PresetApplied[]>
   /** Every .cube LUT in the LUTs folder, by name */
   listLuts(): Promise<LutInfo[]>
   /** Picks .cube files in a dialog and copies them into the LUTs folder; null when cancelled */

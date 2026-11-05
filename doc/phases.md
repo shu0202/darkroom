@@ -66,7 +66,7 @@ Estimate: 1–2 weeks.
   - [x] Four sliders, −100 … +100, in the Light section after Contrast
   - [x] Global for now: smooth luminance weights per range (no blur), in the `tone` pass after exposure / contrast; Whites / Blacks move the end points, Highlights / Shadows bend the upper / lower range
   - [x] Scale all channels by the same factor, so hues do not shift (as contrast does now); tested monotonic with all four at ±100
-  - [ ] Phase 4 replaces the Highlights / Shadows weights with the edge-aware filter; the sliders and sidecar values stay the same
+  - Next: phase 4 replaces the Highlights / Shadows weights with the edge-aware filter (its first item); the sliders and sidecar values stay the same
 - [x] **Color mixer (HSL)** (high priority)
   - [x] 8 color ranges: red, orange, yellow, green, aqua, blue, purple, magenta
   - [x] Hue, Saturation and Luminance per range, −100 … +100 (now shown as color circles, see below)
@@ -105,7 +105,8 @@ Estimate: 1–2 weeks.
   - [x] Batch apply in the grid: ⌘-click or Shift-click photos, then **Apply Preset…** in the bar at the bottom. The notice has **Undo**, which writes back each photo's edits from before
   - [x] Presets folder: one JSON file per preset in `<userData>/Presets` (macOS: `~/Library/Application Support/Darkroom/Presets`). **Import…** copies preset files in (a taken name gets a number); **Show Folder** opens it. Files added by hand show up the next time the panel opens; files that are not presets are skipped
   - [x] `version` field in each preset for later migration; values are clamped like a sidecar's when read
-  - [ ] Later: preset groups, favorites and search; Amount for batch apply in the grid; import of Lightroom `.xmp` presets
+  - [x] Amount for batch apply in the grid: an **Amount** slider (0–200) in the selection bar, the same blend as the editor (`applyPresetAmount`, now in `src/shared/presets.ts` so the main process uses it too); the notice says the amount, and Undo restores each photo
+  - Moved to phase 4: Lightroom `.xmp` preset import, with preset groups, favorites and search
 
 Example preset file (each group is stored whole, in the same shape as the sidecar):
 
@@ -145,7 +146,7 @@ Estimate: about 1 week.
   - [x] Exposure: profiles with their own tone curve get their base exposure matched again to the camera's JPEG (bisection on about 4,000 pixels; −0.2 … +0.5 EV on the samples)
   - [x] Stored as `dcp:<profile name>`, so a preset picks the same profile for another camera; a camera without it shows Darkroom's Color
   - [x] README: where profiles come from, and the DNG license notice
-  - [ ] Not possible: Adobe Color / Vivid / Landscape / Portrait / Neutral / Monochrome (Lightroom stores them as XMP with an undocumented, encoded look table), Fujifilm film simulations (compiled into Lightroom), Creative and Adaptive profiles
+  - Not possible now: Adobe Color / Vivid / … , Fujifilm film simulations, Creative and Adaptive profiles; see **Future** at the end of phase 6
 - [x] Keep the embedded JPEG for the grid and the first preview; decode the full RAW in the edit view: the grid, the viewer (unedited photos) and the editor's first frame use the embedded JPEG; the editor changes to the RAW decode when it is ready ("Decoding RAW…" in the editor bar). Edited thumbnails, edited previews and exports use the RAW decode
 - [x] `.cube` 3D LUT import (`src/shared/cube.ts`, `src/main/luts.ts`): **LUT** in the Profile section with **Import .cube…** and **Show LUT Folder**; LUTs are copied into `<userData>/LUTs` (never overwritten; files added by hand show up too; 1D LUTs and broken files are rejected with the reason). New `look` pass after `color`: sRGB-encode, 3D texture lookup (trilinear, `DOMAIN_MIN/MAX`), decode, mixed by **Amount** 0–200. Works for every photo, not only RAW. Exports, edited previews and thumbnails load the LUT first (the render worker)
 
@@ -167,7 +168,8 @@ Estimate: 3–6 weeks.
   - [ ] Sidecar group `negative` (type, base color, levels, profile); roll settings in a per-folder file
 - [ ] Masks: brush, linear gradient, radial gradient
 - [ ] Each mask has its own set of adjustments
-- [ ] Lightroom `.xmp` / `.lrtemplate` preset import (approximate mapping)
+- [ ] Lightroom `.xmp` / `.lrtemplate` preset import (approximate mapping): after masks, so presets with Clarity, Texture, Dehaze and masks lose less
+  - [ ] Preset groups (an imported pack keeps its group name), favorites and search, for large preset collections
 
 ## Phase 5 — Calibration
 
@@ -204,6 +206,16 @@ Estimate: open-ended. All AI tools share one `onnxruntime` setup (model download
   - [ ] Bokeh on the GPU: variable-radius disc blur from the depth map, highlight boost for bright bokeh, bokeh shape option
   - [ ] Edge quality: refine the depth map with a guided filter; a brush to fix depth mistakes (uses the phase 4 brush masks)
   - [ ] Sidecar group `lensBlur` (focus point, range, amount, shape, depth brush strokes)
+
+### Future (not possible now)
+
+Items that need something Darkroom cannot use today. Each has the way it could become possible.
+
+- [ ] **Adobe Color / Vivid / Landscape / Portrait / Neutral / Monochrome**: Lightroom stores them as XMP ("Adobe Standard" plus a look table in an undocumented, encoded format). Possible if Adobe documents the format or ships them as DCP files. Until then: Darkroom's Color / Neutral profiles and the DCP profiles (Adobe Standard, Camera Matching)
+- [ ] **Fujifilm film simulations** (Provia, Velvia, Classic Chrome, Acros, …): compiled into Lightroom, not shipped as DCP files. Possible way: make your own Camera Matching DCPs from your camera's RAW + JPEG pairs (for example with dcamprof), saved in the Custom profile folder, which Darkroom already reads
+- [ ] **Creative profiles** (Artistic, B&W, Modern, Vintage): Lightroom-only. Darkroom's `.cube` LUTs with Amount do the same job; any LUT you make or download works
+- [ ] **Adaptive profiles** (Lightroom's AI, per photo): needs an image-adaptive model; could come with the phase 6 `onnxruntime` setup, as Darkroom's own version
+- [ ] **Faster X-Trans (Fujifilm) full decode** (about 10 s now, LibRaw's 3-pass demosaic): a 1-pass demosaic for previews, or a GPU demosaic
 
 ---
 

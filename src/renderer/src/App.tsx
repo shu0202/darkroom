@@ -114,12 +114,12 @@ export default function App(): React.JSX.Element {
   const goTo = (dir: string): void => void load(() => window.api.listFolder(dir))
 
   // Batch apply from the grid; Undo writes back what each photo had before
-  const applyPresetTo = async (paths: string[], preset: Preset): Promise<void> => {
+  const applyPresetTo = async (paths: string[], preset: Preset, amount: number): Promise<void> => {
     try {
-      const done = await window.api.applyPreset(preset.id, paths)
+      const done = await window.api.applyPreset(preset.id, paths, amount)
       done.forEach((d) => markEdited(d.path, d.edited))
       setNotice({
-        text: `Applied “${preset.name}” to ${photos(done.length)}`,
+        text: `Applied “${preset.name}”${amount !== 100 ? ` at ${amount} %` : ''} to ${photos(done.length)}`,
         undo: () =>
           void (async () => {
             setNotice(null)
@@ -264,7 +264,7 @@ export default function App(): React.JSX.Element {
           onOpenFile={setOpenIndex}
           onEditLabels={editLabels}
           onMoveFiles={dropOnFolder}
-          onApplyPreset={(paths, preset) => void applyPresetTo(paths, preset)}
+          onApplyPreset={(paths, preset, amount) => void applyPresetTo(paths, preset, amount)}
         />
       ) : (
         ready && (

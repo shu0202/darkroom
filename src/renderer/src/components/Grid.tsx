@@ -17,8 +17,8 @@ interface Props {
   onOpenFile(index: number): void
   onEditLabels(folder: FolderEntry, at: { x: number; y: number }): void
   onMoveFiles(paths: string[], dest: string): void
-  /** Applies a preset to the saved edits of the selected photos */
-  onApplyPreset(paths: string[], preset: Preset): void
+  /** Applies a preset to the saved edits of the selected photos, at `amount` percent */
+  onApplyPreset(paths: string[], preset: Preset, amount: number): void
 }
 
 export default function Grid({
@@ -81,7 +81,7 @@ export default function Grid({
       {selectedPaths.length > 0 && (
         <SelectionBar
           count={selectedPaths.length}
-          onApply={(preset) => onApplyPreset(selectedPaths, preset)}
+          onApply={(preset, amount) => onApplyPreset(selectedPaths, preset, amount)}
           onClear={() => setSelected(new Set())}
         />
       )}
@@ -143,8 +143,18 @@ export default function Grid({
 }
 
 /** Shown while photos are selected: apply a preset to all of them at once */
-function SelectionBar({ count, onApply, onClear }: { count: number; onApply(p: Preset): void; onClear(): void }): React.JSX.Element {
+function SelectionBar({
+  count,
+  onApply,
+  onClear
+}: {
+  count: number
+  onApply(p: Preset, amount: number): void
+  onClear(): void
+}): React.JSX.Element {
   const { presets } = usePresets()
+  // As the editor's Amount slider: 0 = no change, 100 = the preset as saved, 200 = twice its change
+  const [amount, setAmount] = useState(100)
   return (
     <div className="selection-bar" role="toolbar" aria-label="Selected photos">
       <span>
@@ -156,7 +166,7 @@ function SelectionBar({ count, onApply, onClear }: { count: number; onApply(p: P
         aria-label="Apply a preset to the selected photos"
         onChange={(e) => {
           const preset = presets.find((p) => p.id === e.target.value)
-          if (preset) onApply(preset)
+          if (preset) onApply(preset, amount)
         }}
       >
         <option value="" disabled>
@@ -168,6 +178,11 @@ function SelectionBar({ count, onApply, onClear }: { count: number; onApply(p: P
           </option>
         ))}
       </select>
+      <label className="selection-amount" title="Amount: how strongly the preset is applied (double-click: 100)" onDoubleClick={() => setAmount(100)}>
+        <span>Amount</span>
+        <input type="range" min={0} max={200} step={5} value={amount} onChange={(e) => setAmount(Number(e.target.value))} aria-label="Preset amount" />
+        <span className="selection-amount-value">{amount}</span>
+      </label>
       <button className="icon" aria-label="Clear the selection" title="Clear the selection (Esc)" onClick={onClear}>
         ×
       </button>

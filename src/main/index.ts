@@ -247,7 +247,7 @@ function registerIpc(): void {
   ipcMain.handle('presets:save', (_e, name: unknown, groups: unknown, params: unknown) => savePreset(name, groups, params))
   ipcMain.handle('presets:rename', (_e, id: unknown, name: unknown) => renamePreset(id, name))
   ipcMain.handle('presets:delete', (_e, id: unknown) => deletePreset(id))
-  ipcMain.handle('presets:apply', (_e, id: unknown, files: unknown) => applyPresetToFiles(id, files))
+  ipcMain.handle('presets:apply', (_e, id: unknown, files: unknown, amount: unknown) => applyPresetToFiles(id, files, amount))
   ipcMain.handle('presets:import', async () => {
     const opts: Electron.OpenDialogOptions = {
       title: 'Import Presets',
