@@ -228,3 +228,19 @@ Items that need something Darkroom cannot use today. Each has the way it could b
 | GPU memory on large files (60 MP ≈ 480 MB in float16 RGBA) | Edit on a proxy; render full resolution only for export, in tiles if necessary |
 | Windows build | Build the Windows installer on a Windows computer, because `sharp` needs its Windows binaries |
 | Denoise and AI masks take the most time | Do them last |
+
+---
+
+## Not planned yet — Camera Raw tools
+
+Tools that Photoshop's Camera Raw (and Lightroom) has and that no phase above includes. Not scheduled; listed so they are not forgotten.
+
+- [ ] **Texture, Clarity, Dehaze** (Effects): local contrast at small, medium and haze scales. Can use the phase 4 edge-aware filter
+- [ ] **Detail: Sharpening** (amount, radius, detail, masking) and classic **Noise Reduction** (luminance, color) sliders; the AI denoise is in phase 6
+- [ ] **Optics: lens corrections**: distortion and vignetting from lens profiles (`.lcp`, which Adobe software installs, read in place like the DCP camera profiles), chromatic aberration removal, defringe
+- [ ] **Upright**: automatic level and vertical correction (Auto, Level, Vertical, Full, Guided), on top of the manual Vertical / Horizontal sliders
+- [ ] **Remove / Heal / Clone** (spot removal; content-aware fill) and **Red Eye**
+- [ ] **Calibration** panel: shadows tint and red / green / blue primary hue and saturation
+- [ ] **HDR merge** and **Panorama merge** of several photos
+- [ ] **Super Resolution** (2× AI upscale) and **Raw Details** (enhanced demosaic)
+- [ ] **Photoshop hand-off**: export a 16-bit TIFF and open it in Photoshop in one step
