@@ -181,7 +181,6 @@ export default function CurveEditor({ curves, histogram, onChange, onCommit }: P
           />
         ))}
       </svg>
-      <p className="muted small">Click to add a point · drag to move · double-click a point to remove it</p>
     </div>
   )
 }

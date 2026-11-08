@@ -53,7 +53,13 @@ const api: DarkroomApi = {
   deletePreset: (id) => ipcRenderer.invoke('presets:delete', id),
   importPresets: () => ipcRenderer.invoke('presets:import'),
   revealPresets: () => ipcRenderer.invoke('presets:reveal'),
-  applyPreset: (id, paths) => ipcRenderer.invoke('presets:apply', id, paths)
+  applyPreset: (id, paths, amount) => ipcRenderer.invoke('presets:apply', id, paths, amount),
+  listLuts: () => ipcRenderer.invoke('luts:list'),
+  importLuts: () => ipcRenderer.invoke('luts:import'),
+  readLut: (id) => ipcRenderer.invoke('luts:read', id),
+  revealLuts: () => ipcRenderer.invoke('luts:reveal'),
+  cameraProfiles: (camera) => ipcRenderer.invoke('profiles:list', camera),
+  readCameraProfile: (camera, name) => ipcRenderer.invoke('profiles:read', camera, name)
 }
 
 contextBridge.exposeInMainWorld('api', api)

@@ -1659,3 +1659,42 @@ input[type='range']:focus-visible::-webkit-slider-thumb {
 .preset-foot.actions > button:first-child {
   flex-basis: 100%;
 }
+
+/* Profile section: camera profile (RAW) and LUT */
+.profile-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+.profile-row > span {
+  width: 56px;
+  color: var(--muted);
+}
+.profile-row select {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  color: var(--text);
+  background: var(--tile);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 6px;
+}
+.selection-amount {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.selection-amount input {
+  width: 110px;
+  accent-color: var(--accent);
+}
+.selection-amount-value {
+  width: 26px;
+  color: var(--text);
+  text-align: right;
+}

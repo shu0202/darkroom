@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { defaultEffects, defaultParams, MIX_RANGES, sameParams, type MixRange, type EditParams } from '../../../shared/edits'
+import { CAMERA_PROFILES, dcpName, defaultEffects, defaultParams, MIX_RANGES, sameParams, type CameraProfile, type MixRange, type EditParams } from '../../../shared/edits'
 import { applyPreset, type Preset } from '../../../shared/presets'
 import type { MediaEntry } from '../../../shared/types'
-import { originalThumbUrl, proxyUrl } from '../lib/format'
+import { originalThumbUrl, proxyUrl, rawUrl } from '../lib/format'
 import ColorGrading from './ColorGrading'
 import ColorMixer from './ColorMixer'
 import PointColor from './PointColor'
@@ -18,8 +18,11 @@ import { EditPipeline, type Histogram, type RangePreview } from '../lib/gl/pipel
 import { mixWeights } from '../lib/mixer'
 import { setHistoryHandler } from '../lib/history'
 import { useEdits, type SaveStatus } from '../lib/useEdits'
-import { applyPresetAmount, usePresets } from '../lib/presets'
+import { applyPresetAmount, errorText, usePresets } from '../lib/presets'
+import { loadLut, useLuts } from '../lib/luts'
+import { loadCameraProfile, useCameraProfiles } from '../lib/cameraProfiles'
 import { usePresetThumbs } from '../lib/presetThumbs'
+import { isLinear, loadLinear, sourceSize, type EditSource } from '../lib/gl/source'
 import { usePanZoom } from '../lib/zoom'
 
 const mod = navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl'
@@ -89,7 +92,7 @@ const TOOLS: { id: Tool; label: string; key: string; icon: React.ReactNode }[] =
 ]
 
 /** Groups the Edit tool holds; a dot on its rail button shows when any of them is changed */
-const EDIT_GROUPS = ['whiteBalance', 'tone', 'curves', 'color', 'colorBalance'] as const
+const EDIT_GROUPS = ['profile', 'whiteBalance', 'tone', 'light', 'curves', 'color', 'colorMixer', 'pointColor', 'colorBalance', 'effects'] as const
 
 const isTyping = (el: Element | null): boolean =>
   el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement || (el instanceof HTMLInputElement && el.type !== 'range' && el.type !== 'checkbox')
@@ -121,7 +124,13 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
   const presets = usePresets()
   // The preset applied last, with the edits from before it, so its Amount can still change
   const [applied, setApplied] = useState<{ preset: Preset; base: EditParams; amount: number; result: EditParams } | null>(null)
-  const [sourceImg, setSourceImg] = useState<HTMLImageElement | null>(null)
+  const [sourceImg, setSourceImg] = useState<EditSource | null>(null)
+  const luts = useLuts()
+  const [lutMessage, setLutMessage] = useState<string | null>(null)
+  // Changes when the photo's LUT has loaded, so the canvas draws again with it
+  const [lutReady, setLutReady] = useState<string | null>(null)
+  // RAW files: the embedded JPEG shows first, then the full LibRaw decode replaces it
+  const [rawState, setRawState] = useState<'loading' | 'ready' | 'error' | null>(null)
   const [srcSize, setSrcSize] = useState<[number, number]>([1, 1])
   const [histogram, setHistogram] = useState<Histogram | null>(null)
   // Snapshots live for this editing session only; they are not saved to the sidecar
@@ -133,6 +142,7 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
   const edits = useEdits(file.path, (edited) => onSaved(file.path, edited))
   const { params, set, commit, undo, redo, flush } = edits
   const src = proxyUrl(file)
+  const rawSrc = file.kind === 'raw' ? rawUrl(file) : null
   const zoom = usePanZoom(holderRef, canvasRef, file.path)
 
   useEffect(() => window.api.onZoom(zoom.command), [zoom.command])
@@ -165,8 +175,33 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
         setReady(true)
       })
       .catch(() => alive && setGlError('This photo cannot be loaded into the editor.'))
+
+    // The full RAW decode (16-bit linear) takes a moment; it replaces the embedded JPEG when ready
+    const abort = new AbortController()
+    if (rawSrc) {
+      setRawState('loading')
+      // After the JPEG (so the JPEG never replaces it); a RAW with no usable JPEG still opens
+      Promise.all([loadLinear(rawSrc, abort.signal), img.decode().catch(() => undefined)])
+        .then(([linear]) => {
+          if (!alive || !pipeline) return
+          pipeline.setSource(linear)
+          setSourceImg(linear)
+          setSrcSize(sourceSize(linear))
+          setGlError(null)
+          setReady(true)
+          setRawState('ready')
+        })
+        .catch((err: unknown) => {
+          if (!alive) return
+          console.error('RAW decode failed:', err)
+          setRawState('error')
+        })
+    } else {
+      setRawState(null)
+    }
     return () => {
       alive = false
+      abort.abort()
       setReady(false)
       setSourceImg(null)
       pipelineRef.current = null
@@ -174,7 +209,7 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
       canvas.remove()
       canvasRef.current = null
     }
-  }, [src])
+  }, [src, rawSrc])
 
   // The canvas is not in JSX, so the zoom transform and cursor state are applied here
   const { transform, transition } = zoom.style
@@ -238,7 +273,44 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
       if (h && shown === params) setHistogram(h)
     }, HISTOGRAM_DELAY_MS)
     return () => clearTimeout(t)
-  }, [params, compare, ready, cropping, preview, hoverPreset, tool])
+  }, [params, compare, ready, cropping, preview, hoverPreset, tool, sourceImg, lutReady])
+
+  // RAW: the camera profiles that Adobe software installed for this camera
+  const sourceCamera = sourceImg && isLinear(sourceImg) ? sourceImg.camera : null
+  const cameraProfiles = useCameraProfiles(sourceCamera)
+  const wantedProfile = dcpName((hoverPreset && tool === 'presets' ? hoverPreset.params.profile?.camera : null) ?? params.profile.camera)
+  useEffect(() => {
+    if (!wantedProfile || !sourceCamera) return
+    let alive = true
+    void loadCameraProfile(sourceCamera, wantedProfile).then(() => alive && setLutReady(`profile|${wantedProfile}`))
+    return () => {
+      alive = false
+    }
+  }, [wantedProfile, sourceCamera])
+
+  // The pipeline renders synchronously: load the photo's LUT (and a hovered preset's) before it is needed
+  const wantedLut = (hoverPreset && tool === 'presets' ? hoverPreset.params.profile?.lut : null) ?? params.profile.lut
+  useEffect(() => {
+    if (!wantedLut) return
+    let alive = true
+    void loadLut(wantedLut).then(() => alive && setLutReady(wantedLut))
+    return () => {
+      alive = false
+    }
+  }, [wantedLut])
+
+  const importLuts = async (): Promise<void> => {
+    try {
+      const res = await window.api.importLuts()
+      await luts.refresh()
+      if (!res) return
+      setLutMessage(res.skipped.length ? `Not imported: ${res.skipped.join('; ')}` : null)
+      const first = res.imported[0]
+      if (first) commit({ ...params, profile: { ...params.profile, lut: first.id } }, 'LUT')
+    } catch (err) {
+      setLutMessage(errorText(err))
+    }
+  }
 
   // Any other change (a slider, undo, another preset) ends the Amount of the applied preset
   useEffect(() => {
@@ -452,6 +524,12 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
         </button>
         <h2 title={file.name}>{file.name}</h2>
         <SaveBadge status={edits.status} error={edits.error} />
+        {rawState === 'loading' && <span className="save-badge muted">Decoding RAW…</span>}
+        {rawState === 'error' && (
+          <span className="save-badge error-text" title="The editor shows the camera's embedded JPEG instead">
+            RAW decode failed
+          </span>
+        )}
         <div className="spacer" />
         <button className="bar-icon" disabled={!edits.canUndo} onClick={undo} aria-label="Undo" title={`Undo (${mod}Z)`}>
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -603,7 +681,85 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
 
           {tool === 'edit' && (
             <>
-              {/* Grouped like Lightroom's Edit panel: Light, Color, Effects (Detail and Optics later); geometry is in the Crop tool */}
+              {/* Grouped like Lightroom's Edit panel: Profile, Light, Color, Effects (Detail and Optics later); geometry is in the Crop tool */}
+              <Section title="Profile" onReset={isDefaultGroup('profile') ? undefined : () => resetGroup('profile')}>
+                {file.kind === 'raw' && (
+                  <label
+                    className="profile-row"
+                    title="Darkroom: the camera's color matrix plus a base tone curve (Linear: no curve). Adobe and Camera Matching: camera profiles installed by Lightroom, Camera Raw or the free Adobe DNG Converter."
+                  >
+                    <span>Camera</span>
+                    <select
+                      value={params.profile.camera}
+                      onChange={(e) => commit({ ...params, profile: { ...params.profile, camera: e.target.value as CameraProfile } }, 'Camera Profile')}
+                    >
+                      <optgroup label="Darkroom">
+                        {CAMERA_PROFILES.map((c) => (
+                          <option key={c} value={c}>
+                            {c === 'color' ? 'Color' : c === 'neutral' ? 'Neutral' : 'Linear'}
+                          </option>
+                        ))}
+                      </optgroup>
+                      {(['Adobe', 'Camera Matching', 'Custom'] as const).map((group) => {
+                        const items = cameraProfiles.filter((p) => p.group === group)
+                        return (
+                          items.length > 0 && (
+                            <optgroup key={group} label={group}>
+                              {items.map((p) => (
+                                <option key={p.name} value={`dcp:${p.name}`}>
+                                  {p.name}
+                                </option>
+                              ))}
+                            </optgroup>
+                          )
+                        )
+                      })}
+                      {dcpName(params.profile.camera) && !cameraProfiles.some((p) => `dcp:${p.name}` === params.profile.camera) && (
+                        <option value={params.profile.camera}>{dcpName(params.profile.camera)} (not installed: shows Color)</option>
+                      )}
+                    </select>
+                  </label>
+                )}
+                <label className="profile-row" title="A 3D LUT (.cube), like a creative profile">
+                  <span>LUT</span>
+                  <select
+                    value={params.profile.lut ?? ''}
+                    onChange={(e) => {
+                      const v = e.target.value
+                      if (v === '__import') void importLuts()
+                      else if (v === '__folder') void window.api.revealLuts()
+                      else commit({ ...params, profile: { ...params.profile, lut: v || null } }, 'LUT')
+                    }}
+                  >
+                    <option value="">None</option>
+                    {params.profile.lut && !luts.luts.some((l) => l.id === params.profile.lut) && (
+                      <option value={params.profile.lut}>{params.profile.lut} (missing)</option>
+                    )}
+                    {luts.luts.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.name}
+                      </option>
+                    ))}
+                    <option disabled>──────────</option>
+                    <option value="__import">Import .cube…</option>
+                    <option value="__folder">Show LUT Folder</option>
+                  </select>
+                </label>
+                {params.profile.lut && (
+                  <Slider
+                    label="Amount"
+                    value={params.profile.lutAmount}
+                    min={0}
+                    max={200}
+                    title="How strongly the LUT is applied: 100 = as made, 200 = twice its change"
+                    onChange={(v) => set({ ...params, profile: { ...params.profile, lutAmount: v } })}
+                    onCommit={() => commit()}
+                    onReset={() => commit({ ...params, profile: { ...params.profile, lutAmount: 100 } })}
+                  />
+                )}
+                {lutMessage && <p className="error-text small">{lutMessage}</p>}
+              </Section>
+
               <Section
                 title="Light"
                 onReset={

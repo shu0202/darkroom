@@ -69,7 +69,7 @@ export interface Geometry {
  * Bump when the render math changes, so cached edited thumbnails and previews are made again.
  * Main and renderer both use it.
  */
-export const RENDER_VERSION = 1
+export const RENDER_VERSION = 3
 
 /** The 8 color ranges of the color mixer, in hue order */
 export const MIX_RANGES = ['red', 'orange', 'yellow', 'green', 'aqua', 'blue', 'purple', 'magenta'] as const
@@ -119,7 +119,29 @@ export interface Effects {
   }
 }
 
+/** Base look for RAW files, like Lightroom's Adobe Color / Adobe Neutral; other photos already have one */
+export const CAMERA_PROFILES = ['color', 'neutral', 'linear'] as const
+/**
+ * A built-in profile, or `dcp:<profile name>`: a camera profile (.dcp) that Adobe software installed
+ * on this computer, for example "dcp:Adobe Standard" or "dcp:Camera Portrait". By name, so a preset
+ * picks the same profile for another camera; a photo whose camera has no such profile shows 'color'.
+ */
+export type CameraProfile = (typeof CAMERA_PROFILES)[number] | `dcp:${string}`
+
+/** The DCP profile name in a CameraProfile, or null for a built-in one */
+export const dcpName = (camera: CameraProfile): string | null => (camera.startsWith('dcp:') ? camera.slice(4) : null)
+
+export interface Profile {
+  /** RAW only: the camera's color matrix plus this tone curve (linear = none) */
+  camera: CameraProfile
+  /** An imported .cube LUT (its id in the LUTs folder), or null */
+  lut: string | null
+  /** 0 … 200: how strongly the LUT is applied; 100 = as made */
+  lutAmount: number
+}
+
 export interface EditParams {
+  profile: Profile
   geometry: Geometry
   whiteBalance: {
     /** −100 (cooler) … +100 (warmer), relative to the photo as shot */
@@ -202,7 +224,10 @@ export const defaultEffects = (): Effects => ({
   vignette: { amount: 0, midpoint: 50, feather: 50, roundness: 0 }
 })
 
+export const defaultProfile = (): Profile => ({ camera: 'color', lut: null, lutAmount: 100 })
+
 export const defaultParams = (): EditParams => ({
+  profile: defaultProfile(),
   geometry: defaultGeometry(),
   whiteBalance: { temperature: 0, tint: 0 },
   tone: { exposure: 0, contrast: 0, brightness: 0 },
@@ -277,7 +302,17 @@ export function normalizeParams(raw: unknown): EditParams {
   const fx = obj(p.effects)
   const grain = obj(fx.grain)
   const vig = obj(fx.vignette)
+  const prof = obj(p.profile)
   return {
+    profile: {
+      camera:
+        (CAMERA_PROFILES as readonly unknown[]).includes(prof.camera) ||
+        (typeof prof.camera === 'string' && /^dcp:[^\u0000-\u001f]{1,120}$/.test(prof.camera))
+          ? (prof.camera as CameraProfile)
+          : 'color',
+      lut: typeof prof.lut === 'string' && /^[\w .-]{1,100}$/.test(prof.lut) && !prof.lut.startsWith('.') ? prof.lut : null,
+      lutAmount: clamp(prof.lutAmount, 0, 200, 100)
+    },
     geometry: readGeometry(p.geometry),
     whiteBalance: { temperature: clamp(wb.temperature, -100, 100, 0), tint: clamp(wb.tint, -100, 100, 0) },
     tone: {

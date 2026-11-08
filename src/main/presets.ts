@@ -2,7 +2,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { app } from 'electron'
 import { defaultParams, normalizeParams, type EditGroup, type EditParams } from '../shared/edits'
-import { applyPreset, pick, PRESET_VERSION, readPreset, type Preset, type PresetFile } from '../shared/presets'
+import { applyPresetAmount, pick, PRESET_VERSION, readPreset, type Preset, type PresetFile } from '../shared/presets'
 import type { PresetApplied } from '../shared/types'
 import { loadEdit, saveEdit } from './sidecar'
 
@@ -102,15 +102,19 @@ export async function importPresets(files: string[]): Promise<{ imported: number
   return { imported, skipped: files.length - imported }
 }
 
-/** Applies a preset to the sidecars of many photos; `before` lets the grid undo it. */
-export async function applyPresetToFiles(id: unknown, files: unknown): Promise<PresetApplied[]> {
+/**
+ * Applies a preset to the sidecars of many photos, at `amount` percent (0–200, as the editor's
+ * Amount slider: each photo's own values move toward the preset's); `before` lets the grid undo it.
+ */
+export async function applyPresetToFiles(id: unknown, files: unknown, amount: unknown = 100): Promise<PresetApplied[]> {
+  const t = typeof amount === 'number' && Number.isFinite(amount) ? Math.min(200, Math.max(0, amount)) / 100 : 1
   const preset = (await listPresets()).find((p) => p.id === id)
   if (!preset) throw new Error('This preset no longer exists')
   if (!Array.isArray(files)) return []
   const out: PresetApplied[] = []
   for (const file of files) {
     const before: EditParams | null = await loadEdit(file)
-    const edited = await saveEdit(file, applyPreset(before ?? defaultParams(), preset))
+    const edited = await saveEdit(file, applyPresetAmount(before ?? defaultParams(), preset, t))
     out.push({ path: file as string, edited, before })
   }
   return out

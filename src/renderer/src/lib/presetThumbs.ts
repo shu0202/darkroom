@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { EditParams } from '../../../shared/edits'
 import { applyPreset, type Preset } from '../../../shared/presets'
 import { EditPipeline } from './gl/pipeline'
+import { isLinear, shrinkLinear, sourceSize, type EditSource } from './gl/source'
 
 /** Long edge of a preset thumbnail, in pixels (sharp at 2× in a three-column grid) */
 const THUMB_EDGE = 240
@@ -14,7 +15,7 @@ const DELAY_MS = 250
  * canvas is never touched and each thumbnail costs very little.
  */
 export function usePresetThumbs(
-  source: HTMLImageElement | null,
+  source: EditSource | null,
   params: EditParams,
   presets: Preset[],
   enabled: boolean
@@ -25,11 +26,17 @@ export function usePresetThumbs(
   // One small WebGL context while the Presets panel is open; released when it closes
   useEffect(() => {
     if (!enabled || !source) return
-    const k = Math.min(1, THUMB_EDGE / Math.max(source.naturalWidth, source.naturalHeight))
-    const small = document.createElement('canvas')
-    small.width = Math.max(1, Math.round(source.naturalWidth * k))
-    small.height = Math.max(1, Math.round(source.naturalHeight * k))
-    small.getContext('2d')?.drawImage(source, 0, 0, small.width, small.height)
+    let small: EditSource | HTMLCanvasElement
+    if (isLinear(source)) {
+      small = shrinkLinear(source, THUMB_EDGE)
+    } else {
+      const [w, h] = sourceSize(source)
+      const k = Math.min(1, THUMB_EDGE / Math.max(w, h))
+      small = document.createElement('canvas')
+      small.width = Math.max(1, Math.round(w * k))
+      small.height = Math.max(1, Math.round(h * k))
+      small.getContext('2d')?.drawImage(source, 0, 0, small.width, small.height)
+    }
     const canvas = document.createElement('canvas')
     let pipeline: EditPipeline
     try {

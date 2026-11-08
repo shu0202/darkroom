@@ -1,4 +1,5 @@
 import type { EditGroup, EditParams } from './edits'
+import type { CameraProfileData } from './dcp'
 import type { Preset } from './presets'
 
 // 'native' = Chromium decodes it directly; 'tiff' and 'raw' go through the main process
@@ -164,8 +165,38 @@ export interface DarkroomApi {
   importPresets(): Promise<{ imported: number; skipped: number } | null>
   /** Opens the presets folder in Finder / Explorer */
   revealPresets(): Promise<void>
-  /** Applies a preset to the saved edits of each photo */
-  applyPreset(id: string, paths: string[]): Promise<PresetApplied[]>
+  /** Applies a preset to the saved edits of each photo, at `amount` percent (0–200, default 100) */
+  applyPreset(id: string, paths: string[], amount?: number): Promise<PresetApplied[]>
+  /** Every .cube LUT in the LUTs folder, by name */
+  listLuts(): Promise<LutInfo[]>
+  /** Picks .cube files in a dialog and copies them into the LUTs folder; null when cancelled */
+  importLuts(): Promise<{ imported: LutInfo[]; skipped: string[] } | null>
+  /** The text of an imported .cube file */
+  readLut(id: string): Promise<string>
+  /** Opens the LUTs folder in Finder / Explorer */
+  revealLuts(): Promise<void>
+  /** Camera profiles (.dcp) installed by Adobe software for a camera ("Make Model") */
+  cameraProfiles(camera: string): Promise<CameraProfileInfo[]>
+  /** One camera profile, read from where Adobe installed it */
+  readCameraProfile(camera: string, name: string): Promise<CameraProfileData>
+}
+
+/** A camera profile found on this computer */
+export interface CameraProfileInfo {
+  /** The profile's own name, for example "Adobe Standard" or "Camera Portrait" */
+  name: string
+  /** Custom: from the user's own Camera Raw profile folder */
+  group: 'Adobe' | 'Camera Matching' | 'Custom'
+}
+
+/** An imported 3D LUT */
+export interface LutInfo {
+  /** File name without .cube */
+  id: string
+  /** The file's TITLE, or its file name */
+  name: string
+  /** Points per side */
+  size: number
 }
 
 /** One photo a preset was applied to, with its edits from before (null = it had none) */

@@ -66,7 +66,7 @@ Estimate: 1–2 weeks.
   - [x] Four sliders, −100 … +100, in the Light section after Contrast
   - [x] Global for now: smooth luminance weights per range (no blur), in the `tone` pass after exposure / contrast; Whites / Blacks move the end points, Highlights / Shadows bend the upper / lower range
   - [x] Scale all channels by the same factor, so hues do not shift (as contrast does now); tested monotonic with all four at ±100
-  - [ ] Phase 4 replaces the Highlights / Shadows weights with the edge-aware filter; the sliders and sidecar values stay the same
+  - Next: phase 4 replaces the Highlights / Shadows weights with the edge-aware filter (its first item); the sliders and sidecar values stay the same
 - [x] **Color mixer (HSL)** (high priority)
   - [x] 8 color ranges: red, orange, yellow, green, aqua, blue, purple, magenta
   - [x] Hue, Saturation and Luminance per range, −100 … +100 (now shown as color circles, see below)
@@ -105,7 +105,8 @@ Estimate: 1–2 weeks.
   - [x] Batch apply in the grid: ⌘-click or Shift-click photos, then **Apply Preset…** in the bar at the bottom. The notice has **Undo**, which writes back each photo's edits from before
   - [x] Presets folder: one JSON file per preset in `<userData>/Presets` (macOS: `~/Library/Application Support/Darkroom/Presets`). **Import…** copies preset files in (a taken name gets a number); **Show Folder** opens it. Files added by hand show up the next time the panel opens; files that are not presets are skipped
   - [x] `version` field in each preset for later migration; values are clamped like a sidecar's when read
-  - [ ] Later: preset groups, favorites and search; Amount for batch apply in the grid; import of Lightroom `.xmp` presets
+  - [x] Amount for batch apply in the grid: an **Amount** slider (0–200) in the selection bar, the same blend as the editor (`applyPresetAmount`, now in `src/shared/presets.ts` so the main process uses it too); the notice says the amount, and Undo restores each photo
+  - Moved to phase 4: Lightroom `.xmp` preset import, with preset groups, favorites and search
 
 Example preset file (each group is stored whole, in the same shape as the sidecar):
 
@@ -128,11 +129,26 @@ Crop, masks and spot edits are specific to one photo, so presets do not include 
 
 Estimate: about 1 week.
 
-- [ ] Decode RAW files with LibRaw (native addon or WASM)
-- [ ] White balance in camera space, before demosaic
-- [ ] Camera color profiles and a base tone curve
-- [ ] Keep the embedded JPEG for the grid and the first preview; decode the full RAW in the edit view
-- [ ] `.cube` 3D LUT import (load as a 3D texture, sample in the shader)
+- [x] Decode RAW files with LibRaw: [`lightdrift-libraw`](https://www.npmjs.com/package/lightdrift-libraw) 1.0.1 (native Node-API addon, LibRaw 0.22.2, prebuilt for macOS arm64/x64 and Windows x64; unpacked from the asar). `src/main/raw.ts` decodes to 16-bit linear RGB (sRGB primaries, camera white balance, no auto-brightening) and serves it as `photo://raw/?p=…&size=proxy|full` (header `DRL1`, width, height, base exposure, then the pixels)
+  - [x] Editor proxy: LibRaw half size (no demosaic, 2 × 2 binning), resized to 2560 px in 16 bits: 0.2–0.7 s. Full size for export and the full-size viewer preview: 0.6–1.1 s (Fujifilm X-Trans: about 10 s, its demosaic is slow)
+  - [x] Decodes are too big for the disk cache (24 MP ≈ 150 MB), so the last 4 proxies and the last full decode stay in memory; edited results are cached as JPEG as before
+  - [x] GPU: 16-bit normalized texture (`EXT_texture_norm16`), half floats when the GPU has no norm16; rows are uploaded bottom-up (16-bit uploads may not use `UNPACK_FLIP_Y`)
+  - [x] Base exposure: the mean of the linear decode is matched to the camera's embedded JPEG (0.4–1.5 EV on the test files), so a RAW opens about as bright as the camera showed it; a soft highlight shoulder (knee at 0.8) rolls highlights into white
+  - [x] Tested with Canon CR3 (EOS R6), Nikon NEF (D750), Sony ARW (A7 III), Fujifilm RAF (X-T3) and Apple DNG (iPhone 12 Pro) from raw.pixls.us
+- [x] White balance in camera space (`src/shared/rawColor.ts`): the decode stays in camera RGB; Temperature / Tint move the as-shot light source (as-shot multipliers → CCT and Δuv on the Planckian locus → ±100 mired / ±0.025 Δuv → new multipliers), with the same slider scale as other photos. 0 / 0 is exactly as shot
+  - [x] Editor and proxy renders: one GPU matrix, camera → sRGB × (new / as-shot multipliers), so the sliders stay live
+  - [x] Export and the full-size viewer preview: the full decode gets the photo's multipliers as LibRaw `user_mul`, so the white balance is applied before demosaicing; the GPU ratio is then 1. Editor and export agree within about 3 % (tested on all 5 samples)
+- [x] Camera color profiles and a base tone curve: a **Profile** section at the top of the Edit panel (as in Lightroom). RAW files get **Camera: Color / Neutral / Linear**: LibRaw's color matrix for that camera (`rgb_cam`), the highlight shoulder, and a base tone curve on luminance (mid grey fixed, so the base exposure still matches the camera's brightness; Color adds 8 % saturation). Linear has no shoulder and no curve. New `profile` group in the sidecar and in presets ("Profile & LUT")
+- [x] Camera profiles (DCP) from Adobe software installed on this computer (`src/shared/dcp.ts`, `src/main/cameraProfiles.ts`, `lib/gl/dcpColor.ts`): **Camera** menu groups **Darkroom** (Color / Neutral / Linear), **Adobe** (Adobe Standard), **Camera Matching** (Camera Standard, Portrait, Monochrome, …) and **Custom**
+  - [x] Read where Adobe installed them, never copied or shipped: Lightroom Classic's app folder, `/Library/Application Support/Adobe/CameraRaw/CameraProfiles` (Camera Raw, free Adobe DNG Converter), and the user's own folder `~/Library/Application Support/Adobe/CameraRaw/CameraProfiles` (Windows: ProgramData / AppData). With Lightroom: 1,009 Adobe Standard profiles and Camera Matching for 335 cameras
+  - [x] Parser for the DNG specification 1.6 tags (`IIRC` files): ColorMatrix / ForwardMatrix 1 and 2 with their calibration lights, ProfileHueSatMap 1 and 2, ProfileLookTable (with the sRGB value encoding), ProfileToneCurve, BaselineExposureOffset. A profile is matched to the photo by LibRaw's "Make Model" and the profile's UniqueCameraModel
+  - [x] Rendering: the white point from the photo's white balance (same multipliers as the export decode) through the profile's color matrices (iterated, interpolated in 1 / T between the two lights) → forward matrix → linear ProPhoto → HueSat map and Look table (3D textures, hue wraps) → Adobe's RGB tone method with the profile's curve → sRGB. A neutral stays exactly neutral (tested). Profiles without a tone curve (Adobe Standard) get Darkroom's Color curve, as Adobe adds its own default curve
+  - [x] Exposure: profiles with their own tone curve get their base exposure matched again to the camera's JPEG (bisection on about 4,000 pixels; −0.2 … +0.5 EV on the samples)
+  - [x] Stored as `dcp:<profile name>`, so a preset picks the same profile for another camera; a camera without it shows Darkroom's Color
+  - [x] README: where profiles come from, and the DNG license notice
+  - Not possible now: Adobe Color / Vivid / … , Fujifilm film simulations, Creative and Adaptive profiles; see **Future** at the end of phase 6
+- [x] Keep the embedded JPEG for the grid and the first preview; decode the full RAW in the edit view: the grid, the viewer (unedited photos) and the editor's first frame use the embedded JPEG; the editor changes to the RAW decode when it is ready ("Decoding RAW…" in the editor bar). Edited thumbnails, edited previews and exports use the RAW decode
+- [x] `.cube` 3D LUT import (`src/shared/cube.ts`, `src/main/luts.ts`): **LUT** in the Profile section with **Import .cube…** and **Show LUT Folder**; LUTs are copied into `<userData>/LUTs` (never overwritten; files added by hand show up too; 1D LUTs and broken files are rejected with the reason). New `look` pass after `color`: sRGB-encode, 3D texture lookup (trilinear, `DOMAIN_MIN/MAX`), decode, mixed by **Amount** 0–200. Works for every photo, not only RAW. Exports, edited previews and thumbnails load the LUT first (the render worker)
 
 ## Phase 4 — Local and film tools
 
@@ -152,7 +168,8 @@ Estimate: 3–6 weeks.
   - [ ] Sidecar group `negative` (type, base color, levels, profile); roll settings in a per-folder file
 - [ ] Masks: brush, linear gradient, radial gradient
 - [ ] Each mask has its own set of adjustments
-- [ ] Lightroom `.xmp` / `.lrtemplate` preset import (approximate mapping)
+- [ ] Lightroom `.xmp` / `.lrtemplate` preset import (approximate mapping): after masks, so presets with Clarity, Texture, Dehaze and masks lose less
+  - [ ] Preset groups (an imported pack keeps its group name), favorites and search, for large preset collections
 
 ## Phase 5 — Calibration
 
@@ -189,6 +206,16 @@ Estimate: open-ended. All AI tools share one `onnxruntime` setup (model download
   - [ ] Bokeh on the GPU: variable-radius disc blur from the depth map, highlight boost for bright bokeh, bokeh shape option
   - [ ] Edge quality: refine the depth map with a guided filter; a brush to fix depth mistakes (uses the phase 4 brush masks)
   - [ ] Sidecar group `lensBlur` (focus point, range, amount, shape, depth brush strokes)
+
+### Future (not possible now)
+
+Items that need something Darkroom cannot use today. Each has the way it could become possible.
+
+- [ ] **Adobe Color / Vivid / Landscape / Portrait / Neutral / Monochrome**: Lightroom stores them as XMP ("Adobe Standard" plus a look table in an undocumented, encoded format). Possible if Adobe documents the format or ships them as DCP files. Until then: Darkroom's Color / Neutral profiles and the DCP profiles (Adobe Standard, Camera Matching)
+- [ ] **Fujifilm film simulations** (Provia, Velvia, Classic Chrome, Acros, …): compiled into Lightroom, not shipped as DCP files. Possible way: make your own Camera Matching DCPs from your camera's RAW + JPEG pairs (for example with dcamprof), saved in the Custom profile folder, which Darkroom already reads
+- [ ] **Creative profiles** (Artistic, B&W, Modern, Vintage): Lightroom-only. Darkroom's `.cube` LUTs with Amount do the same job; any LUT you make or download works
+- [ ] **Adaptive profiles** (Lightroom's AI, per photo): needs an image-adaptive model; could come with the phase 6 `onnxruntime` setup, as Darkroom's own version
+- [ ] **Faster X-Trans (Fujifilm) full decode** (about 10 s now, LibRaw's 3-pass demosaic): a 1-pass demosaic for previews, or a GPU demosaic
 
 ---
 
