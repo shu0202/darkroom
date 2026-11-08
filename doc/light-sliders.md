@@ -73,6 +73,13 @@ Rules for any method:
 - Test photos for halos: dark building or tree against bright sky, a backlit portrait, a window in a dark room.
 - The export renders at full resolution: check GPU memory and time for the pyramid / box passes on a large file (for example 60 MP).
 
+## As built (phase 4)
+
+- **Method:** fast guided filter (He & Sun 2015), self-guided, on log2 luminance. Coefficients on a fixed 512 px grid (`BASE_EDGE`), box radius 3 % of the long edge (`BASE_RADIUS`), eps 0.4 (`BASE_EPS`); the `tone` pass rebuilds the base at full size as `a × log2(pixel) + b`. Code: `baseLayer()` and the `tone` pass in `src/renderer/src/lib/gl/pipeline.ts`.
+- **Curve on the base:** the same Highlights / Shadows bump curve as phase 2, applied to the base's perceptual value; the pixel gets the ratio as one gain. In flat areas this is exactly the phase 2 result, so photos with mild settings look the same; textured midtones keep more detail.
+- **Old sidecars:** no `process` field was added. Photos with strong Shadows / Highlights now show more texture (as with a new Lightroom process version).
+- **Eps 0.16 vs 0.4:** 0.16 kept only a little more detail than the global curve (too much texture counted as edges); 0.4 keeps 15–25 % more midtone detail and still gives no visible halo (0.4 / 255 next to a dark tower).
+
 ## Sources
 
 - [UCL impact case study — Adobe adopted local Laplacian filtering in Lightroom / Camera Raw 2012](https://www.ucl.ac.uk/impact/case-studies/2014/dec/new-photo-and-special-effects-processing-photographers)

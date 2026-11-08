@@ -66,7 +66,7 @@ Estimate: 1–2 weeks.
   - [x] Four sliders, −100 … +100, in the Light section after Contrast
   - [x] Global for now: smooth luminance weights per range (no blur), in the `tone` pass after exposure / contrast; Whites / Blacks move the end points, Highlights / Shadows bend the upper / lower range
   - [x] Scale all channels by the same factor, so hues do not shift (as contrast does now); tested monotonic with all four at ±100
-  - Next: phase 4 replaces the Highlights / Shadows weights with the edge-aware filter (its first item); the sliders and sidecar values stay the same
+  - [x] Phase 4 made Highlights / Shadows edge-aware (see phase 4); the sliders and sidecar values stayed the same
 - [x] **Color mixer (HSL)** (high priority)
   - [x] 8 color ranges: red, orange, yellow, green, aqua, blue, purple, magenta
   - [x] Hue, Saturation and Luminance per range, −100 … +100 (now shown as color circles, see below)
@@ -154,7 +154,10 @@ Estimate: about 1 week.
 
 Estimate: 3–6 weeks.
 
-- [ ] Shadows / highlights with an edge-aware filter (guided or bilateral) to prevent halos (upgrades the global phase 2 sliders; see [light-sliders.md](light-sliders.md) for methods and rules)
+- [x] Shadows / highlights with an edge-aware filter (upgrades the global phase 2 sliders; see [light-sliders.md](light-sliders.md))
+  - [x] Fast guided filter (He & Sun 2015), self-guided, on log2 luminance: computed on a fixed 512 px grid (`BASE_EDGE`) with box filters (radius 3 % of the long edge, edge threshold eps 0.4 in log2² units), then rebuilt at full size in the `tone` pass as a × log2(pixel) + b, so edges stay sharp (`baseLayer()` in `pipeline.ts`)
+  - [x] The Highlights / Shadows curve changes the base only; the pixel gets the same change as one gain (detail kept, hues kept). Contrast, Brightness, Whites and Blacks stay global. The passes run only when Highlights or Shadows is not 0
+  - [x] Tested: flat areas give exactly the old global result; no halo next to a dark tower against a bright sky (0.4 / 255); on a real photo the midtones keep 15–25 % more detail than the global curve (Shadows +100: almost the original detail); editor ↔ full-size export differ no more than without it; 120 fps while dragging; a 24 MP export takes as long as before
 - [ ] **Film negative conversion** (like Negative Lab Pro). Estimate: 1–2 weeks. Best on RAW camera scans (needs phase 3 linear data).
   - [ ] Film type: color negative, B&W negative, slide (positive)
   - [ ] Film base: click the clear film border (or auto-detect it) to sample the orange mask; divide it out per channel
@@ -179,8 +182,8 @@ Tune the phase 3 and phase 4 tools against reference photos before new tools are
   - [ ] Tune the base-layer curve so that ±50 and ±100 give about the same overall brightness change as the phase 2 global version; only the kept texture is different
   - [ ] Old sidecars: decide if strong Shadows / Highlights may look different, or add a `process` field and keep the global path for old files (see [light-sliders.md](light-sliders.md))
 - [ ] **Filter radius and halos**
-  - [ ] Radius as a fraction of the long edge (start at 1–3 %); compare proxy, thumbnail and full-resolution export side by side
-  - [ ] Tune the edge threshold (guided filter epsilon) on halo test photos: dark building or tree against bright sky, backlit portrait, window in a dark room
+  - [x] Radius as a fraction of the long edge (3 %), on a fixed 512 px grid; proxy and full-size export compared (no extra difference)
+  - [ ] Tune the edge threshold (now eps 0.4, tested on a synthetic dark tower against bright sky and a real tree / sky photo) on more halo test photos: backlit portrait, window in a dark room
 - [ ] **Export cost**: measure GPU memory and render time at full resolution on a large file (for example 60 MP); render in tiles if necessary
 - [ ] **Render cache**: increase `RENDER_VERSION` in `src/main/edited.ts` after each change that alters the output without a change to the edit values, or the cached thumbnails and viewer previews stay old
 - [ ] **Film negative conversion**

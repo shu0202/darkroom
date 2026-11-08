@@ -17,7 +17,8 @@ import type { EditSource } from './source'
  *
  *   source ─► develop ─► tone ─► curves ─► color ─► look ─► output ─► canvas
  *   develop: white balance, exposure; RAW: camera matrix, highlight shoulder, profile tone curve
- *   tone: contrast, brightness, highlights / shadows / whites / blacks
+ *   tone: contrast, brightness, whites / blacks; highlights / shadows on an edge-aware base layer
+ *         (fast guided filter of log luminance, made just before this pass: see baseLayer())
  *   curves · color: vibrance, saturation, color mixer, color balance · look: 3D LUT
  *   output: crop and geometry, vignette, grain, sRGB encoding
  *
@@ -41,6 +42,8 @@ type Uniform =
   | { kind: 'lut3d'; key: string; cube: Cube | null }
   /** Any RGB 3D table (a camera profile's hue / saturation map), uploaded once per `key`; key 'none' = empty */
   | { kind: 'volume'; key: string; build(): Volume }
+  /** A texture made earlier in the same render (the edge-aware base layer) */
+  | { kind: 'runtime'; name: 'base' }
 
 interface Volume {
   width: number
@@ -182,6 +185,50 @@ const wheel = (w: ColorWheel): Uniform => {
   const l = (w.luminance / 100) * WHEEL_LUMINANCE
   return v3([r * k + l, g * k + l, b * k + l])
 }
+
+/** Long edge of the base layer grid: the same for proxy, thumbnails and export, so they match */
+const BASE_EDGE = 512
+/** Guided filter window radius, as a fraction of the long edge (the size of the "areas" that Highlights / Shadows treat as one) */
+const BASE_RADIUS = 0.03
+/** Guided filter edge threshold, in log2 units squared: brightness steps much larger than √eps stops (≈ 0.4) stay edges */
+const BASE_EPS = 0.4
+
+/** Small grid: log2 luminance and its square, averaged over the footprint of each small pixel (4 × 4 bilinear taps) */
+const BASE_DOWN = `${HEAD}
+uniform vec2 uFootprint;
+void main() {
+  vec2 sum = vec2(0.0);
+  for (int j = 0; j < 4; j++)
+    for (int i = 0; i < 4; i++) {
+      vec2 at = vUv + (vec2(float(i), float(j)) - 1.5) / 4.0 * uFootprint;
+      float l = log2(max(dot(max(texture(uInput, at).rgb, 0.0), LUMA), 1e-5));
+      sum += vec2(l, l * l);
+    }
+  outColor = vec4(sum / 16.0, 0.0, 1.0);
+}`
+
+/** One direction of a box blur (all channels); the radius is in grid pixels */
+const BASE_BOX = `${HEAD}
+uniform vec2 uStep;
+uniform int uRadius;
+void main() {
+  vec4 sum = vec4(0.0);
+  for (int i = -64; i <= 64; i++) {
+    if (i < -uRadius || i > uRadius) continue;
+    sum += texture(uInput, vUv + float(i) * uStep);
+  }
+  outColor = sum / float(2 * uRadius + 1);
+}`
+
+/** Guided filter coefficients from the window means of I and I² */
+const BASE_COEF = `${HEAD}
+uniform float uEps;
+void main() {
+  vec2 m = texture(uInput, vUv).rg;
+  float variance = max(m.y - m.x * m.x, 0.0);
+  float a = variance / (variance + uEps);
+  outColor = vec4(a, m.x * (1.0 - a), 0.0, 1.0);
+}`
 
 export const PASSES: PassDef[] = [
   {
@@ -326,28 +373,47 @@ void main() {
 uniform float uContrast;   // slope in log2 space around 18% grey; 1 = no change
 uniform float uBrightness; // midtone exponent on perceptual luminance; 1 = no change
 uniform vec4 uLight;       // highlights, shadows, whites, blacks; −1 … +1
+uniform float uBaseOn;     // 1 = highlights / shadows on the edge-aware base layer
+uniform sampler2D uBase;   // guided filter coefficients (a, b) of log2 luminance, smoothed, at low resolution
+// Contrast, then brightness: linear luminance → perceptual (gamma 2.2) value
+float toE(float y) {
+  float t = 0.18 * pow(y / 0.18, uContrast);
+  float e = pow(t, 1.0 / 2.2);
+  return e <= 1.0 ? pow(e, uBrightness) : 1.0 + uBrightness * (e - 1.0);
+}
+// Shadows / highlights: bumps that are zero at black and white and peak at 1/3 and 2/3.
+// 0.9 keeps the curve rising everywhere (no tone reversals), even with both at ±100.
+float lights(float e) {
+  return e < 1.0 ? e + 0.9 * (uLight.y * e * (1.0 - e) * (1.0 - e) + uLight.x * e * e * (1.0 - e)) : e;
+}
 void main() {
   vec3 c = max(texture(uInput, vUv).rgb, 0.0);
   float y = max(dot(c, LUMA), 1e-6);
-  float t = 0.18 * pow(y / 0.18, uContrast);
-  // Curve fixes black and white; above white it continues straight so highlights stay smooth
-  float e = pow(t, 1.0 / 2.2);
-  e = e <= 1.0 ? pow(e, uBrightness) : 1.0 + uBrightness * (e - 1.0);
-  // Shadows / highlights: bumps that are zero at black and white and peak at 1/3 and 2/3.
-  // 0.9 keeps the curve rising everywhere (no tone reversals), even with both at ±100.
-  if (e < 1.0) e += 0.9 * (uLight.y * e * (1.0 - e) * (1.0 - e) + uLight.x * e * e * (1.0 - e));
+  float e = toE(y);
+  if (uBaseOn > 0.5) {
+    // The smooth base around this pixel (fast guided filter: the pixel guides the upsampled
+    // coefficients, so the base keeps sharp edges). The curve changes the base only; the pixel
+    // gets the same change as a gain, so its detail against the base stays (no flat texture, no halos)
+    vec2 ab = texture(uBase, vUv).rg;
+    float eb = toE(exp2(ab.x * log2(y) + ab.y));
+    e *= eb > 1e-4 ? lights(eb) / eb : 1.0;
+  } else {
+    e = lights(e);
+  }
   // Whites / blacks move the end points, like levels
   float black = -0.1 * uLight.w;
   float white = 1.0 - 0.15 * uLight.z;
   e = max((e - black) / (white - black), 0.0);
-  t = pow(e, 2.2);
+  float t = pow(e, 2.2);
   // Scale all channels by the same factor, so hues do not shift
   outColor = vec4(c * (t / y), 1.0);
 }`,
     uniforms: (p) => ({
       uContrast: f(1 + (p.tone.contrast / 100) * 0.6),
       uBrightness: f(Math.pow(2, -p.tone.brightness / 100)),
-      uLight: { kind: '4f', value: [p.light.highlights / 100, p.light.shadows / 100, p.light.whites / 100, p.light.blacks / 100] }
+      uLight: { kind: '4f', value: [p.light.highlights / 100, p.light.shadows / 100, p.light.whites / 100, p.light.blacks / 100] },
+      uBaseOn: f(p.light.highlights !== 0 || p.light.shadows !== 0 ? 1 : 0),
+      uBase: { kind: 'runtime', name: 'base' }
     })
   },
   {
@@ -687,6 +753,12 @@ export class EditPipeline {
   private targets: Target[] = []
   private tables = new Map<string, { key: string; texture: WebGLTexture }>()
   private cubes = new Map<string, WebGLTexture>()
+  /** Textures made during a render for a later pass (the base layer) */
+  private runtime = new Map<string, WebGLTexture>()
+  private blankTexture: WebGLTexture | null = null
+  /** Edge-aware base layer: its programs and two small ping-pong targets */
+  private basePrograms: { down: WebGLProgram; box: WebGLProgram; coef: WebGLProgram } | null = null
+  private baseTargets: (Target & { width: number; height: number })[] = []
   /** RAW sources: a few thousand pixels (0–1) for matching a camera profile's exposure */
   private samples: Float32Array | null = null
   private exposures = new Map<string, number>()
@@ -915,6 +987,15 @@ export class EditPipeline {
       if (opts.sampleBefore?.pass === p.def.name && i > 0) {
         this.sampled = this.readAround(this.targets[(i - 1) % 2].fbo, opts.sampleBefore.u, opts.sampleBefore.v)
       }
+      // The edge-aware base layer for Highlights / Shadows, from the image as it enters the tone pass
+      if (p.def.name === 'tone') {
+        this.runtime.delete('base')
+        if (params.light.highlights !== 0 || params.light.shadows !== 0) {
+          this.runtime.set('base', this.baseLayer(input))
+          gl.bindVertexArray(this.vao)
+          gl.viewport(0, 0, this.width, this.height)
+        }
+      }
       const last = i === this.programs.length - 1
       const target = last ? null : this.targets[i % 2]
       gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.fbo : output)
@@ -933,7 +1014,11 @@ export class EditPipeline {
         else if (u.kind === '1fv') gl.uniform1fv(loc, u.value)
         else if (u.kind === '3fv') gl.uniform3fv(loc, u.value)
         else if (u.kind === 'mat3') gl.uniformMatrix3fv(loc, false, u.value)
-        else if (u.kind === 'lut3d' || u.kind === 'volume') {
+        else if (u.kind === 'runtime') {
+          gl.activeTexture(gl.TEXTURE0 + unit)
+          gl.bindTexture(gl.TEXTURE_2D, this.runtime.get(u.name) ?? this.blank())
+          gl.uniform1i(loc, unit++)
+        } else if (u.kind === 'lut3d' || u.kind === 'volume') {
           gl.activeTexture(gl.TEXTURE0 + unit)
           gl.bindTexture(gl.TEXTURE_3D, u.kind === 'lut3d' ? this.lut3d(u) : this.volume(u.key, u.build))
           gl.uniform1i(loc, unit++)
@@ -960,6 +1045,11 @@ export class EditPipeline {
     this.tables.clear()
     for (const t of this.cubes.values()) gl.deleteTexture(t)
     this.cubes.clear()
+    this.disposeBaseTargets()
+    if (this.blankTexture) gl.deleteTexture(this.blankTexture)
+    this.blankTexture = null
+    if (this.basePrograms) for (const prog of Object.values(this.basePrograms)) gl.deleteProgram(prog)
+    this.basePrograms = null
     if (this.histogramTarget) {
       gl.deleteFramebuffer(this.histogramTarget.fbo)
       gl.deleteTexture(this.histogramTarget.texture)
@@ -1101,6 +1191,100 @@ export class EditPipeline {
     }
     this.source = null
     this.targets = []
+  }
+
+  /** A 1 × 1 texture for a sampler whose texture was not made in this render */
+  private blank(): WebGLTexture {
+    if (!this.blankTexture) {
+      const { gl } = this
+      this.blankTexture = this.texture()
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 1, 1, 0, gl.RGBA, gl.FLOAT, new Float32Array([1, 0, 0, 1]))
+    }
+    return this.blankTexture
+  }
+
+  /**
+   * The edge-aware base layer for Highlights / Shadows: a fast guided filter (He & Sun, 2015) of
+   * log2 luminance, self-guided. At a fixed small size (BASE_EDGE on the long side), so the proxy,
+   * thumbnails and full-size export get the same base; the result is the smoothed coefficients
+   * (a, b), and the tone pass rebuilds the base at full size as a × log2(pixel) + b.
+   */
+  private baseLayer(input: WebGLTexture): WebGLTexture {
+    const { gl } = this
+    const programs = (this.basePrograms ??= {
+      down: this.linkBase(BASE_DOWN),
+      box: this.linkBase(BASE_BOX),
+      coef: this.linkBase(BASE_COEF)
+    })
+    const k = Math.min(1, BASE_EDGE / Math.max(this.width, this.height))
+    const w = Math.max(1, Math.round(this.width * k))
+    const h = Math.max(1, Math.round(this.height * k))
+    if (this.baseTargets[0]?.width !== w || this.baseTargets[0]?.height !== h) {
+      this.disposeBaseTargets()
+      for (let i = 0; i < 2; i++) {
+        const texture = this.texture()
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null)
+        const fbo = gl.createFramebuffer()!
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0)
+        this.baseTargets.push({ texture, fbo, width: w, height: h })
+      }
+    }
+    const [t0, t1] = this.baseTargets
+    const radius = Math.max(1, Math.round(BASE_RADIUS * Math.max(w, h)))
+    gl.viewport(0, 0, w, h)
+    gl.bindVertexArray(this.vao)
+    const draw = (program: WebGLProgram, from: WebGLTexture, to: Target, set: (loc: (n: string) => WebGLUniformLocation | null) => void): void => {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, to.fbo)
+      gl.useProgram(program)
+      gl.activeTexture(gl.TEXTURE0)
+      gl.bindTexture(gl.TEXTURE_2D, from)
+      gl.uniform1i(gl.getUniformLocation(program, 'uInput'), 0)
+      set((n) => gl.getUniformLocation(program, n))
+      gl.drawArrays(gl.TRIANGLES, 0, 3)
+    }
+    const box = (from: WebGLTexture, to: Target, dx: number, dy: number): void =>
+      draw(programs.box, from, to, (loc) => {
+        gl.uniform2f(loc('uStep'), dx / w, dy / h)
+        gl.uniform1i(loc('uRadius'), radius)
+      })
+    // log2 luminance and its square, averaged over each small pixel's footprint
+    draw(programs.down, input, t0, (loc) => gl.uniform2f(loc('uFootprint'), 1 / w, 1 / h))
+    // Means of I and I² in the window
+    box(t0.texture, t1, 1, 0)
+    box(t1.texture, t0, 0, 1)
+    // a = var / (var + eps), b = mean × (1 − a)
+    draw(programs.coef, t0.texture, t1, (loc) => gl.uniform1f(loc('uEps'), BASE_EPS))
+    // Means of a and b in the window: smooth coefficients, upsampled by the tone pass
+    box(t1.texture, t0, 1, 0)
+    box(t0.texture, t1, 0, 1)
+    return t1.texture
+  }
+
+  private linkBase(frag: string): WebGLProgram {
+    const { gl } = this
+    const shader = (type: number, src: string): WebGLShader => {
+      const s = gl.createShader(type)!
+      gl.shaderSource(s, src)
+      gl.compileShader(s)
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(`Base layer shader does not compile: ${gl.getShaderInfoLog(s)}`)
+      return s
+    }
+    const program = gl.createProgram()!
+    gl.attachShader(program, shader(gl.VERTEX_SHADER, VERT))
+    gl.attachShader(program, shader(gl.FRAGMENT_SHADER, frag))
+    gl.linkProgram(program)
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(`Base layer does not link: ${gl.getProgramInfoLog(program)}`)
+    return program
+  }
+
+  private disposeBaseTargets(): void {
+    const { gl } = this
+    for (const t of this.baseTargets) {
+      gl.deleteFramebuffer(t.fbo)
+      gl.deleteTexture(t.texture)
+    }
+    this.baseTargets = []
   }
 
   private compile(def: PassDef): Program {
