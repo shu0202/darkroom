@@ -517,16 +517,16 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice }
 
         {/* OpenStreetMap's licence asks for this credit; it may fold away once the map is in use */}
         <div className={creditOpen ? 'map-credit open' : 'map-credit'}>
-          {creditOpen && (
-            <span>
-              ©{' '}
-              {/* Links open in the browser: the window's open handler takes target="_blank" */}
-              <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
-                OpenStreetMap
-              </a>{' '}
-              contributors
-            </span>
-          )}
+          <span className="map-credit-box" aria-hidden="true" />
+          {/* Always in its place, so it can fade in; inert while folded (no Tab stop) */}
+          <span className="map-credit-text" inert={!creditOpen} aria-hidden={!creditOpen}>
+            ©{' '}
+            {/* Links open in the browser: the window's open handler takes target="_blank" */}
+            <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
+              OpenStreetMap
+            </a>{' '}
+            contributors
+          </span>
           <button
             className="icon"
             aria-label="Map data credit"

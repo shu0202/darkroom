@@ -1809,20 +1809,76 @@ button.chip.more:hover {
 .map-tiles {
   filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.85) saturate(0.55);
 }
+/*
+ * Two parts that move at the same time and pace (linear), apart from each other: the dark box grows
+ * out of the (i) button to the left, and the words fade in where they stand; the box never clips
+ * them. Folded, only the button can be clicked.
+ */
 .map-credit {
+  --credit-speed: 220ms;
   position: absolute;
   right: 8px;
   bottom: 8px;
   display: flex;
   align-items: center;
-  gap: 4px;
   border-radius: 999px;
   color: #8a8a8a;
   font-size: 11px;
+  pointer-events: none;
 }
-.map-credit.open {
-  padding-left: 10px;
+.map-credit-box {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 999px;
+  overflow: hidden;
+  pointer-events: none;
+}
+/*
+ * The box slides in from under the (i) button inside a fixed rounded frame. Only `transform` and
+ * `opacity` change, which the GPU does without a repaint; an animated clip-path or width repaints
+ * every frame over the map and looks choppy.
+ */
+.map-credit-box::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
   background: rgba(20, 20, 20, 0.8);
+  will-change: transform;
+  /* Folded: only its round left end shows, under the 24 px button, and hidden */
+  transform: translateX(calc(100% - 24px));
+  opacity: 0;
+  /* Closing: the box slides back into the button first, then disappears */
+  transition:
+    transform var(--credit-speed) linear,
+    opacity 0s linear var(--credit-speed);
+}
+.map-credit.open .map-credit-box::before {
+  transform: translateX(0);
+  opacity: 1;
+  /* Opening: the box is solid at once, so only its growth to the left shows */
+  transition:
+    transform var(--credit-speed) linear,
+    opacity 0s;
+}
+.map-credit-text {
+  padding-left: 10px;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity var(--credit-speed) linear;
+}
+.map-credit.open .map-credit-text {
+  opacity: 1;
+  pointer-events: auto;
+}
+.map-credit button.icon {
+  pointer-events: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  .map-credit {
+    --credit-speed: 0ms;
+  }
 }
 .map-credit a {
   color: #b5b5b5;
