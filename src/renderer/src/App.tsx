@@ -257,7 +257,7 @@ export default function App(): React.JSX.Element {
 
       {listing ? (
         <Grid
-          key={listing.path}
+          key={`grid:${listing.path}`}
           listing={listing}
           size={thumbSize}
           onOpenFolder={goTo}
@@ -280,7 +280,7 @@ export default function App(): React.JSX.Element {
 
       {labelTarget && (
         <LabelPopover
-          key={labelTarget.path}
+          key={`labels:${labelTarget.path}`}
           title={labelTarget.name}
           labels={labelsOf(labelTarget.path)}
           known={knownLabels}
