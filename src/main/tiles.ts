@@ -11,7 +11,7 @@ import { app, net, protocol } from 'electron'
 // better than none.
 
 const SOURCE = 'https://tile.openstreetmap.org'
-const USER_AGENT = `Darkroom/${app.getVersion()} (personal photo browser; Electron)`
+export const USER_AGENT = `Darkroom/${app.getVersion()} (personal photo browser; Electron)`
 const TILE_MAX_AGE_MS = 30 * 24 * 3600 * 1000
 const MAX_ZOOM = 19
 const FETCH_AT_ONCE = 2

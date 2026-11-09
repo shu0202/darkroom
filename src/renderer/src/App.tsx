@@ -293,6 +293,15 @@ export default function App(): React.JSX.Element {
           listing={listing}
           size={thumbSize}
           onCount={setMapCount}
+          onNotice={(text, undo) =>
+            setNotice({
+              text,
+              undo: () => {
+                setNotice(null)
+                undo()
+              }
+            })
+          }
           onOpenFile={(files, index) => {
             setOpenFiles(files)
             setOpenIndex(index)

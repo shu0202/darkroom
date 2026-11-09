@@ -187,9 +187,17 @@ Separate from the phases above; can be done between them. Design mock-up: a Desi
   - [x] **Include subfolders** (on by default, remembered); the map fits all pins when it opens; zoom and **Show all photos** buttons
   - [x] Filmstrip under the map: **In view** (photos in the visible area), **All**, **No location**; click = show on the map, double-click = open
   - [ ] CR3 / RAF: check if `exifr` reads their GPS; if not, use LibRaw's GPS data
-- [ ] **Step 2 — geotag by hand**: drag photos from the filmstrip onto the map, drag a pin to move it, **Remove location**; sidecar group `location` (`lat`, `lon`, `source`), which overrides EXIF; each change one Undo step
+- [x] **Step 2 — geotag by hand**
+  - [x] Select photos in the filmstrip (⌘-click, Shift-click; Esc clears) and drag them onto the map: they get the location under the pointer. The **No location** tab lists the photos to do
+  - [x] Drag a pin to move the photo's location (one photo; zoom in until a cluster splits)
+  - [x] Remove: right-click a pin or a cluster (**Remove Location**), **Remove** in the popup, or **Remove Location** for the selection in the filmstrip
+  - [x] Each change shows a notice with **Undo**, which puts back what each photo had before
+  - [x] Stored in the sidecar as `location` next to `params` (not an edit: presets, history, the Edited badge and the render cache do not see it): `{ lat, lon }` overrides the EXIF GPS, `null` hides it, no field = EXIF. A sidecar with only a location leaves out `params`; it moves with the photo like any sidecar. Saving edits keeps the location; the photo file never changes
 - [ ] **Step 3 — GPX tracklogs**: load a `.gpx`, draw the track, camera clock offset with a live preview, maximum time from the track, **Auto-tag**
-- [ ] **Step 4 — saved locations, search, export**: named circles with a photo count (a private one never gets GPS on export), place search (Nominatim, 1 request/s, cached), **Include location** in the export dialog (off by default)
+- [ ] **Step 4 — saved locations, search, export**
+  - [x] Place search bar at the top of the map (`src/main/places.ts`): OpenStreetMap Nominatim from the main process, on Enter only (no search while typing), one request per second, the last 100 searches cached in memory. ↑ ↓ Enter pick a result, Esc closes the list and then clears the search; ⌘F / Ctrl+F puts the cursor in it. The map moves to the place and an orange pin marks it, so photos can be dropped there; the "No photos here" note shows under the bar
+  - [ ] Saved locations: named circles with a photo count (a private one never gets GPS on export)
+  - [ ] **Include location** in the export dialog (off by default)
 
 ## Phase 5 — Calibration
 

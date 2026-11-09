@@ -36,6 +36,14 @@ OpenStreetMap map, from the GPS data in their EXIF. Map tiles are downloaded by 
 `TileCache/` in the user-data folder; the GPS index is `gps-index.json` in the same folder. No API key
 is needed. Viewing the map sends the map areas you look at to the OpenStreetMap tile server.
 
+To set a location, select photos in the filmstrip under the map (the **No location** tab lists the
+ones without one) and drag them onto the map. Drag a pin to move it; right-click a pin to remove the
+location. Locations are saved in the photo's `.edit.json` sidecar and override the EXIF GPS; the
+photo file never changes.
+
+The search bar at the top of the map (⌘F) finds places with OpenStreetMap's Nominatim service: press
+Enter to search. The search text is sent to Nominatim.
+
 ## Camera profiles (DCP)
 
 For RAW files, the **Camera** menu in the editor's Profile section lists Adobe camera profiles

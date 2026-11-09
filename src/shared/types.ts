@@ -1,4 +1,4 @@
-import type { EditGroup, EditParams } from './edits'
+import type { EditGroup, EditParams, GeoLocation } from './edits'
 import type { CameraProfileData } from './dcp'
 import type { Preset } from './presets'
 
@@ -21,6 +21,8 @@ export interface MediaEntry {
   edited?: boolean
   /** When the edits last changed (ms); part of thumbnail and preview URLs, so they reload after an edit */
   editedAt?: number
+  /** Location set in the Map view (sidecar); null hides the EXIF location. Absent: none set */
+  location?: GeoLocation | null
   mtimeMs: number
 }
 
@@ -51,10 +53,30 @@ export interface PhotoMeta {
 /** A photo for the Map view: its location from EXIF GPS, when it has one */
 export interface GeoPhoto {
   file: MediaEntry
+  /** Where the photo shows on the map: the sidecar's location if it has one, else EXIF GPS */
   lat?: number
   lon?: number
+  /** The location from the photo's own EXIF GPS */
+  exif?: GeoLocation
   /** DateTimeOriginal, ISO 8601 */
   takenAt?: string
+}
+
+/** A result of the Map view's place search */
+export interface Place {
+  name: string
+  /** The rest of the address, for example "Portugal" */
+  detail: string
+  lat: number
+  lon: number
+  /** [south, west, north, east] in degrees */
+  bounds?: [number, number, number, number]
+}
+
+/** A location change for one photo: a location, null (no location), or undefined (back to EXIF GPS) */
+export interface LocationChange {
+  path: string
+  location: GeoLocation | null | undefined
 }
 
 /** View → Zoom In / Zoom Out / Actual Size / Zoom to Fit */
@@ -135,6 +157,10 @@ export interface DarkroomApi {
   getMeta(path: string): Promise<PhotoMeta | null>
   /** The photos of a folder (and its subfolders, if asked) with their GPS location */
   locatePhotos(path: string, subfolders: boolean): Promise<GeoPhoto[]>
+  /** Saves locations in the photos' sidecars (the photo files never change) */
+  setLocations(changes: LocationChange[]): Promise<void>
+  /** Places that match a search text (OpenStreetMap Nominatim), best first */
+  searchPlaces(query: string): Promise<Place[]>
   /** Replaces the labels of a folder. Returns the labels as saved (trimmed, without duplicates). */
   setLabels(path: string, labels: string[]): Promise<string[]>
   /** Every label in use on any folder */
@@ -143,7 +169,7 @@ export interface DarkroomApi {
   moveFiles(files: string[], dest: string): Promise<MoveResult>
   /** The photo's sidecar edits, or null when it has none */
   loadEdit(path: string): Promise<EditParams | null>
-  /** Saves the photo's sidecar edits. Default parameters remove the sidecar. Returns true when a sidecar exists. */
+  /** Saves the photo's sidecar edits; a location in the sidecar stays. Returns true when the photo has edits. */
   saveEdit(path: string, params: EditParams): Promise<boolean>
   /** Renders the photo with its saved edits and writes the file. Returns the path of the new file. */
   exportPhoto(path: string, options: ExportOptions): Promise<string>

@@ -184,7 +184,32 @@ export interface EditDocument {
   version: number
   app: 'darkroom'
   updatedAt: string
-  params: EditParams
+  /** Left out when the photo has no edits and the sidecar only holds a location */
+  params?: EditParams
+  /**
+   * A location set in the Map view; it overrides the photo's EXIF GPS. `null` hides the EXIF
+   * location; no field means the EXIF location (if any) is used. Not an edit: it is not part of
+   * `params`, so presets, history and the render cache never see it.
+   */
+  location?: GeoLocation | null
+}
+
+export interface GeoLocation {
+  /** Degrees, −90 … +90 */
+  lat: number
+  /** Degrees, −180 … +180 */
+  lon: number
+}
+
+/** A sidecar's `location` field: a valid location, null (hidden), or undefined (none) */
+export function normalizeLocation(raw: unknown): GeoLocation | null | undefined {
+  if (raw === null) return null
+  if (!raw || typeof raw !== 'object') return undefined
+  const { lat, lon } = raw as { lat?: unknown; lon?: unknown }
+  if (typeof lat !== 'number' || typeof lon !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lon)) return undefined
+  // The map can wrap around the world; keep longitudes in −180 … +180
+  const wrapped = ((((lon + 180) % 360) + 360) % 360) - 180
+  return { lat: Math.max(-90, Math.min(90, lat)), lon: wrapped }
 }
 
 const wheel = (): ColorWheel => ({ hue: 0, amount: 0, luminance: 0 })

@@ -5,6 +5,7 @@ import { parse as parseExif } from 'exifr'
 import type { GeoPhoto, MediaEntry } from '../shared/types'
 import { assertAllowed } from './access'
 import { listFolder } from './library'
+import { setLocation } from './sidecar'
 
 // GPS locations for the Map view. Reading EXIF is fast, but a folder of thousands of RAW files
 // still takes seconds, so each result is kept in `gps-index.json` in the user-data folder, keyed by
@@ -98,7 +99,18 @@ async function locate(f: MediaEntry, idx: Map<string, IndexEntry>): Promise<GeoP
     idx.set(f.path, entry)
     saveIndexSoon()
   }
-  return { file: f, lat: entry.lat, lon: entry.lon, takenAt: entry.takenAt }
+  const exif = entry.lat !== undefined && entry.lon !== undefined ? { lat: entry.lat, lon: entry.lon } : undefined
+  // A location from the Map view (sidecar) wins; null hides the EXIF location
+  const shown = f.location === undefined ? exif : (f.location ?? undefined)
+  return { file: f, lat: shown?.lat, lon: shown?.lon, exif, takenAt: entry.takenAt }
+}
+
+/** Saves Map view locations in the photos' sidecars. */
+export async function setLocations(changes: unknown): Promise<void> {
+  if (!Array.isArray(changes)) throw new Error('Invalid location list')
+  for (const c of changes as { path?: unknown; location?: unknown }[]) {
+    await setLocation(c?.path, c && 'location' in c ? c.location : undefined)
+  }
 }
 
 /** Every photo in a folder (and its subfolders, if asked), with its GPS location when it has one. */

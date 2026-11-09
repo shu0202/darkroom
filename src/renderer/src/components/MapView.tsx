@@ -3,7 +3,9 @@ import L from 'leaflet'
 import 'leaflet.markercluster'
 import 'leaflet/dist/leaflet.css'
 import 'leaflet.markercluster/dist/MarkerCluster.css'
-import type { FolderListing, GeoPhoto, MediaEntry } from '../../../shared/types'
+import type { GeoLocation } from '../../../shared/edits'
+import type { FolderListing, GeoPhoto, MediaEntry, Place as SearchPlace } from '../../../shared/types'
+import { MIME, readFileDrag, startFileDrag } from '../lib/drag'
 import { thumbUrl } from '../lib/format'
 
 const SUBFOLDERS_KEY = 'darkroom.map.subfolders'
@@ -26,6 +28,17 @@ interface Popup {
   bounds?: L.LatLngBounds
 }
 
+/** A pin's right-click menu */
+interface PinMenu {
+  photos: Located[]
+  pos: L.Point
+}
+
+/** A location change: a place, null (no location), or undefined (back to the photo's EXIF GPS) */
+type Place = GeoLocation | null | undefined
+
+const photosText = (n: number): string => `${n} photo${n === 1 ? '' : 's'}`
+
 interface Props {
   listing: FolderListing
   /** The thumbnail size slider in the toolbar (100–360); here it sets the filmstrip height */
@@ -33,6 +46,8 @@ interface Props {
   onCount(count: { located: number; total: number } | null): void
   /** Opens the viewer on `files[index]` */
   onOpenFile(files: MediaEntry[], index: number): void
+  /** Shows a notice with Undo in the app */
+  onNotice(text: string, undo: () => void): void
 }
 
 function readSubfolders(): boolean {
@@ -82,7 +97,7 @@ function clusterIcon(cluster: L.MarkerCluster): L.DivIcon {
  * The Map view: the photos of the open folder as pins on an OpenStreetMap map, grouped into
  * clusters, and a filmstrip of the photos in the visible area (or all, or those without a location).
  */
-export default function MapView({ listing, size, onCount, onOpenFile }: Props): React.JSX.Element {
+export default function MapView({ listing, size, onCount, onOpenFile, onNotice }: Props): React.JSX.Element {
   const [subfolders, setSubfolders] = useState(readSubfolders)
   const [photos, setPhotos] = useState<GeoPhoto[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -90,13 +105,20 @@ export default function MapView({ listing, size, onCount, onOpenFile }: Props): 
   const [bounds, setBounds] = useState<L.LatLngBounds | null>(null)
   const [popup, setPopup] = useState<Popup | null>(null)
   const [popupPos, setPopupPos] = useState<L.Point | null>(null)
-  const [active, setActive] = useState<string | null>(null)
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
+  const [anchor, setAnchor] = useState<string | null>(null)
+  const [dropping, setDropping] = useState(false)
+  const [menu, setMenu] = useState<PinMenu | null>(null)
 
   const box = useRef<HTMLDivElement>(null)
   const mapRef = useRef<L.Map | null>(null)
   const layerRef = useRef<L.MarkerClusterGroup | null>(null)
   const onCountRef = useRef(onCount)
   onCountRef.current = onCount
+  // The map fits all pins once per load, not after every location change
+  const fitPending = useRef(true)
+  // The pin of the place found with the search bar
+  const placeRef = useRef<L.Marker | null>(null)
 
   // Reads the locations; again when the folder or the subfolder setting changes
   useEffect(() => {
@@ -104,13 +126,10 @@ export default function MapView({ listing, size, onCount, onOpenFile }: Props): 
     setPhotos(null)
     setError(null)
     setPopup(null)
-    onCountRef.current(null)
+    setSelected(new Set())
+    fitPending.current = true
     window.api.locatePhotos(listing.path, subfolders).then(
-      (list) => {
-        if (!live) return
-        setPhotos(list)
-        onCountRef.current({ located: list.filter(isLocated).length, total: list.length })
-      },
+      (list) => live && setPhotos(list),
       (err: unknown) => live && setError(err instanceof Error ? err.message : String(err))
     )
     try {
@@ -146,6 +165,18 @@ export default function MapView({ listing, size, onCount, onOpenFile }: Props): 
       maxClusterRadius: 56,
       iconCreateFunction: clusterIcon
     })
+    // Right-click: a menu to remove the location of the photo, or of every photo in the cluster
+    layer.on('clustercontextmenu', (e) => {
+      const ev = e as L.LeafletMouseEvent & { layer: L.MarkerCluster }
+      const list = ev.layer.getAllChildMarkers().map((m: L.Marker) => (m.options as { photo: Located }).photo)
+      setPopup(null)
+      setMenu({ photos: list, pos: ev.containerPoint })
+    })
+    layer.on('contextmenu', (e) => {
+      const ev = e as L.LeafletMouseEvent & { layer: L.Marker }
+      setPopup(null)
+      setMenu({ photos: [(ev.layer.options as { photo: Located }).photo], pos: ev.containerPoint })
+    })
     layer.on('clusterclick', (e) => {
       const cluster = (e as L.LeafletEvent & { layer: L.MarkerCluster }).layer
       const list = cluster.getAllChildMarkers().map((m: L.Marker) => (m.options as { photo: Located }).photo)
@@ -159,7 +190,10 @@ export default function MapView({ listing, size, onCount, onOpenFile }: Props): 
 
     const track = (): void => setBounds(map.getBounds())
     map.on('moveend', track)
-    map.on('click', () => setPopup(null))
+    map.on('click movestart', () => {
+      setPopup(null)
+      setMenu(null)
+    })
     mapRef.current = map
     layerRef.current = layer
     track()
@@ -177,18 +211,72 @@ export default function MapView({ listing, size, onCount, onOpenFile }: Props): 
 
   const located = useMemo(() => (photos ?? []).filter(isLocated), [photos])
 
-  // Pins for the photos, then the map fits them all
+  useEffect(() => {
+    onCountRef.current(photos ? { located: located.length, total: photos.length } : null)
+  }, [photos, located])
+
+  /**
+   * Saves location changes in the sidecars and shows them at once. With `label`, the app shows a
+   * notice whose Undo puts back what each photo had before.
+   */
+  const relocate = async (changes: { photo: GeoPhoto; place: Place }[], label?: string): Promise<void> => {
+    if (!changes.length) return
+    const before = changes.map((c) => ({ photo: c.photo, place: c.photo.file.location }))
+    try {
+      await window.api.setLocations(changes.map((c) => ({ path: c.photo.file.path, location: c.place })))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+      return
+    }
+    const byPath = new Map(changes.map((c) => [c.photo.file.path, c.place]))
+    setPhotos(
+      (list) =>
+        list?.map((p) => {
+          if (!byPath.has(p.file.path)) return p
+          const place = byPath.get(p.file.path)
+          const file: MediaEntry = { ...p.file }
+          if (place === undefined) delete file.location
+          else file.location = place
+          const shown = place === undefined ? p.exif : (place ?? undefined)
+          return { ...p, file, lat: shown?.lat, lon: shown?.lon }
+        }) ?? null
+    )
+    setPopup(null)
+    setMenu(null)
+    if (label) onNotice(label, () => void relocateRef.current(before))
+  }
+  // Pins and the Undo of a notice call the newest relocate, which sees the newest photos
+  const relocateRef = useRef(relocate)
+  relocateRef.current = relocate
+
+  const removeLocation = (list: GeoPhoto[]): void =>
+    void relocate(
+      list.filter(isLocated).map((photo) => ({ photo, place: null })),
+      list.length === 1 ? `Location removed from ${list[0].file.name}` : `Location removed from ${photosText(list.length)}`
+    )
+
+  // Pins for the photos (drag one to move it); the map fits them all once per load
   useEffect(() => {
     const map = mapRef.current
     const layer = layerRef.current
     if (!map || !layer) return
     layer.clearLayers()
     layer.addLayers(
-      located.map((p) => L.marker([p.lat, p.lon], { icon: photoIcon(p), photo: p, keyboard: false } as L.MarkerOptions))
+      located.map((p) => {
+        const m = L.marker([p.lat, p.lon], { icon: photoIcon(p), photo: p, keyboard: false, draggable: true } as L.MarkerOptions)
+        m.on('dragend', () => {
+          const { lat, lng } = m.getLatLng()
+          void relocateRef.current([{ photo: p, place: { lat, lon: lng } }], `Location moved for ${p.file.name}`)
+        })
+        return m
+      })
     )
-    if (located.length)
-      map.fitBounds(L.latLngBounds(located.map((p) => [p.lat, p.lon])), { padding: [48, 48], maxZoom: PHOTO_ZOOM })
-  }, [located])
+    if (fitPending.current && photos !== null) {
+      fitPending.current = false
+      if (located.length)
+        map.fitBounds(L.latLngBounds(located.map((p) => [p.lat, p.lon])), { padding: [48, 48], maxZoom: PHOTO_ZOOM })
+    }
+  }, [located, photos])
 
   // The popup follows its place on the map while the map moves
   useEffect(() => {
@@ -205,14 +293,18 @@ export default function MapView({ listing, size, onCount, onOpenFile }: Props): 
     }
   }, [popup])
 
+  // Esc closes the popup and the menu first, then clears the selection
   useEffect(() => {
-    if (!popup) return
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') setPopup(null)
+      if (e.key !== 'Escape' || document.querySelector('.viewer, .editor')) return
+      if (popup || menu) {
+        setPopup(null)
+        setMenu(null)
+      } else setSelected(new Set())
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [popup])
+  }, [popup, menu])
 
   const inView = useMemo(
     () => (bounds ? located.filter((p) => bounds.contains([p.lat, p.lon])) : located),
@@ -220,6 +312,7 @@ export default function MapView({ listing, size, onCount, onOpenFile }: Props): 
   )
   const unlocated = useMemo(() => (photos ?? []).filter((p) => !isLocated(p)), [photos])
   const strip: GeoPhoto[] = tab === 'view' ? inView : tab === 'all' ? (photos ?? []) : unlocated
+  const selectedPhotos = useMemo(() => (photos ?? []).filter((p) => selected.has(p.file.path)), [photos, selected])
 
   const fitAll = (): void => {
     if (located.length)
@@ -229,8 +322,85 @@ export default function MapView({ listing, size, onCount, onOpenFile }: Props): 
       })
   }
 
+  // ⌘/Ctrl-click adds or removes one photo, Shift-click selects a range, a plain click selects one
+  // photo and shows it on the map
+  const clickThumb = (e: React.MouseEvent, p: GeoPhoto): void => {
+    const path = p.file.path
+    if (e.metaKey || e.ctrlKey) {
+      const next = new Set(selected)
+      if (!next.delete(path)) next.add(path)
+      setSelected(next)
+      setAnchor(path)
+      return
+    }
+    if (e.shiftKey && anchor) {
+      const a = strip.findIndex((x) => x.file.path === anchor)
+      const b = strip.indexOf(p)
+      if (a !== -1) {
+        setSelected(new Set(strip.slice(Math.min(a, b), Math.max(a, b) + 1).map((x) => x.file.path)))
+        return
+      }
+    }
+    setSelected(new Set([path]))
+    setAnchor(path)
+    showOnMap(p)
+  }
+
+  // Dragging a selected photo takes the whole selection with it
+  const dragThumb = (e: React.DragEvent, p: GeoPhoto): void => {
+    const paths = selected.has(p.file.path)
+      ? strip.filter((x) => selected.has(x.file.path)).map((x) => x.file.path)
+      : [p.file.path]
+    startFileDrag(e, paths)
+  }
+
+  const acceptDrop = (e: React.DragEvent): boolean => {
+    if (!e.dataTransfer.types.includes(MIME)) return false
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'move'
+    return true
+  }
+
+  const dropOnMap = (e: React.DragEvent): void => {
+    setDropping(false)
+    const map = mapRef.current
+    const paths = readFileDrag(e)
+    if (!map || !paths || !box.current) return
+    e.preventDefault()
+    const r = box.current.getBoundingClientRect()
+    const { lat, lng } = map.containerPointToLatLng(L.point(e.clientX - r.left, e.clientY - r.top))
+    const wanted = new Set(paths)
+    const list = (photos ?? []).filter((p) => wanted.has(p.file.path))
+    void relocate(
+      list.map((photo) => ({ photo, place: { lat, lon: lng } })),
+      list.length === 1 ? `Location set for ${list[0].file.name}` : `Location set for ${photosText(list.length)}`
+    )
+  }
+
+  // A search result: the map moves there and a pin marks it, so photos can be dropped on it
+  const goToPlace = (place: SearchPlace): void => {
+    const map = mapRef.current
+    if (!map) return
+    placeRef.current?.remove()
+    const el = document.createElement('span')
+    placeRef.current = L.marker([place.lat, place.lon], {
+      icon: L.divIcon({ html: el, className: 'map-place', iconSize: [18, 18] }),
+      title: place.name,
+      keyboard: false,
+      interactive: false
+    }).addTo(map)
+    if (place.bounds) {
+      const [s, w, n, e] = place.bounds
+      map.fitBounds([[s, w], [n, e]], { padding: [48, 48], maxZoom: PHOTO_ZOOM })
+    } else map.setView([place.lat, place.lon], PHOTO_ZOOM)
+  }
+
+  const clearPlace = (): void => {
+    placeRef.current?.remove()
+    placeRef.current = null
+  }
+
   const showOnMap = (p: GeoPhoto): void => {
-    setActive(p.file.path)
     if (!isLocated(p) || !mapRef.current) return
     const map = mapRef.current
     map.setView([p.lat, p.lon], Math.max(map.getZoom(), PHOTO_ZOOM))
@@ -248,8 +418,18 @@ export default function MapView({ listing, size, onCount, onOpenFile }: Props): 
 
   return (
     <div className="map-view">
-      <section className="map-area" aria-label="Map">
+      <section
+        className={dropping ? 'map-area dropping' : 'map-area'}
+        aria-label="Map"
+        onDragEnter={(e) => acceptDrop(e) && setDropping(true)}
+        onDragOver={acceptDrop}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false)
+        }}
+        onDrop={dropOnMap}
+      >
         <div className="map" ref={box} />
+        {dropping && <div className="map-drop-hint">Drop to set the location</div>}
 
         <label className="map-option">
           <input type="checkbox" checked={subfolders} onChange={(e) => setSubfolders(e.target.checked)} />
@@ -282,14 +462,37 @@ export default function MapView({ listing, size, onCount, onOpenFile }: Props): 
           </button>
         </div>
 
-        {(photos === null || error || !located.length) && (
-          <div className="map-status" role="status">
-            {error ?? (photos === null ? 'Reading locations…' : 'No photos here have a location.')}
-          </div>
-        )}
+        <div className="map-top">
+          <MapSearch onPick={goToPlace} onClear={clearPlace} />
+          {(photos === null || error || !located.length) && (
+            <div className="map-status" role="status">
+              {error ?? (photos === null ? 'Reading locations…' : 'No photos here have a location.')}
+            </div>
+          )}
+        </div>
 
         {popup && popupPos && (
-          <MapPopup popup={popup} pos={popupPos} onClose={() => setPopup(null)} onOpen={open} map={mapRef.current} />
+          <MapPopup
+            popup={popup}
+            pos={popupPos}
+            onClose={() => setPopup(null)}
+            onOpen={open}
+            onRemove={() => removeLocation(popup.photos)}
+            map={mapRef.current}
+          />
+        )}
+
+        {menu && (
+          <div
+            className="map-menu"
+            role="menu"
+            style={{ left: menu.pos.x, top: menu.pos.y }}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <button role="menuitem" onClick={() => removeLocation(menu.photos)}>
+              {menu.photos.length === 1 ? 'Remove Location' : `Remove Location from ${photosText(menu.photos.length)}`}
+            </button>
+          </div>
         )}
       </section>
 
@@ -306,15 +509,29 @@ export default function MapView({ listing, size, onCount, onOpenFile }: Props): 
               No location · {unlocated.length}
             </button>
           </div>
-          <span className="muted small">Click to show on the map · double-click to open</span>
+          {selectedPhotos.length > 0 ? (
+            <span className="filmstrip-selection">
+              <span className="muted small">{photosText(selectedPhotos.length)} selected · drag onto the map to set the location</span>
+              {selectedPhotos.some(isLocated) && (
+                <button className="link small" onClick={() => removeLocation(selectedPhotos)}>
+                  Remove Location
+                </button>
+              )}
+            </span>
+          ) : (
+            <span className="muted small">Drag photos onto the map to set their location · double-click to open</span>
+          )}
         </div>
         <div className="filmstrip-row" style={{ '--strip-h': `${thumbH}px` } as React.CSSProperties}>
           {strip.map((p) => (
             <button
               key={p.file.path}
-              className={active === p.file.path ? 'strip-thumb active' : 'strip-thumb'}
+              className={selected.has(p.file.path) ? 'strip-thumb active' : 'strip-thumb'}
               title={`${p.file.name}${isLocated(p) ? '' : '\nNo location'}`}
-              onClick={() => showOnMap(p)}
+              aria-pressed={selected.has(p.file.path)}
+              draggable
+              onClick={(e) => clickThumb(e, p)}
+              onDragStart={(e) => dragThumb(e, p)}
               onDoubleClick={() => open(strip, p)}
             >
               <img src={thumbUrl(p.file)} alt="" loading="lazy" draggable={false} />
@@ -332,18 +549,161 @@ export default function MapView({ listing, size, onCount, onOpenFile }: Props): 
   )
 }
 
+const mod = navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl+'
+
+/**
+ * Place search over the map. It searches on Enter only (Nominatim's policy: no search while the
+ * user types); ↑ ↓ and Enter pick a result, Esc closes the list, then clears the text.
+ * ⌘F / Ctrl+F puts the cursor in it.
+ */
+function MapSearch({ onPick, onClear }: { onPick(place: SearchPlace): void; onClear(): void }): React.JSX.Element {
+  const [query, setQuery] = useState('')
+  const [searched, setSearched] = useState('')
+  const [results, setResults] = useState<SearchPlace[] | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [hi, setHi] = useState(0)
+  const form = useRef<HTMLFormElement>(null)
+  const input = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f' && !document.querySelector('.viewer, .editor')) {
+        e.preventDefault()
+        input.current?.focus()
+        input.current?.select()
+      }
+    }
+    const onDown = (e: PointerEvent): void => {
+      if (!form.current?.contains(e.target as Node)) setResults(null)
+    }
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('pointerdown', onDown)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('pointerdown', onDown)
+    }
+  }, [])
+
+  const pick = (place: SearchPlace): void => {
+    setResults(null)
+    setQuery(place.name)
+    setSearched(place.name)
+    onPick(place)
+    input.current?.blur()
+  }
+
+  const submit = (e: React.FormEvent): void => {
+    e.preventDefault()
+    const q = query.trim()
+    if (!q) return
+    // Enter on an unchanged search picks the highlighted result
+    if (results?.length && q === searched) {
+      pick(results[hi])
+      return
+    }
+    setBusy(true)
+    setError(null)
+    window.api
+      .searchPlaces(q)
+      .then(
+        (list) => {
+          setSearched(q)
+          setHi(0)
+          setResults(list)
+        },
+        (err: unknown) => setError(err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(err))
+      )
+      .finally(() => setBusy(false))
+  }
+
+  const clear = (): void => {
+    setQuery('')
+    setSearched('')
+    setResults(null)
+    setError(null)
+    onClear()
+  }
+
+  const onKeyDown = (e: React.KeyboardEvent): void => {
+    if (e.key === 'Escape') {
+      // Not the map's Esc (popup, selection)
+      e.stopPropagation()
+      if (results) setResults(null)
+      else if (query) clear()
+      else input.current?.blur()
+    } else if (results?.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault()
+      setHi((h) => (h + (e.key === 'ArrowDown' ? 1 : results.length - 1)) % results.length)
+    }
+  }
+
+  return (
+    <form className="map-search" role="search" ref={form} onSubmit={submit}>
+      <label className="map-search-box">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+          <circle cx="7" cy="7" r="5" />
+          <path d="M11 11 L15 15" />
+        </svg>
+        <input
+          ref={input}
+          type="text"
+          value={query}
+          placeholder={`Search for a place (${mod}F)`}
+          aria-label="Search for a place"
+          aria-expanded={!!results}
+          spellCheck={false}
+          onChange={(e) => {
+            setQuery(e.target.value)
+            setError(null)
+          }}
+          onKeyDown={onKeyDown}
+        />
+        {busy && <span className="muted small">Searching…</span>}
+        {query && !busy && (
+          <button type="button" className="icon" aria-label="Clear search" title="Clear" onClick={clear}>
+            ×
+          </button>
+        )}
+      </label>
+      {(results || error) && (
+        <div className="map-search-results" role="listbox">
+          {error && <span className="map-search-note">{error}</span>}
+          {results && !results.length && <span className="map-search-note">No places found for “{searched}”.</span>}
+          {results?.map((r, i) => (
+            <button
+              type="button"
+              role="option"
+              aria-selected={i === hi}
+              key={`${r.lat},${r.lon},${i}`}
+              className={i === hi ? 'active' : undefined}
+              onPointerEnter={() => setHi(i)}
+              onClick={() => pick(r)}
+            >
+              <span>{r.name}</span>
+              {r.detail && <span className="muted small">{r.detail}</span>}
+            </button>
+          ))}
+        </div>
+      )}
+    </form>
+  )
+}
+
 function MapPopup({
   popup,
   pos,
   map,
   onClose,
-  onOpen
+  onOpen,
+  onRemove
 }: {
   popup: Popup
   pos: L.Point
   map: L.Map | null
   onClose(): void
   onOpen(list: GeoPhoto[], p: GeoPhoto): void
+  onRemove(): void
 }): React.JSX.Element {
   const { photos } = popup
   const one = photos.length === 1 ? photos[0] : null
@@ -407,6 +767,9 @@ function MapPopup({
             )}
           </>
         )}
+        <button className="icon map-popup-remove" title={one ? 'Remove location' : 'Remove the location of these photos'} onClick={onRemove}>
+          Remove
+        </button>
       </div>
     </div>
   )
