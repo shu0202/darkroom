@@ -7,6 +7,7 @@ import { kindOfFile } from './formats'
 import { getEditedFull, getEditedThumb } from './edited'
 import { allowExportFolder, exportPhoto, wasExported } from './export'
 import { getFullSource, getMeta, getPreview, getProxy, getThumb } from './images'
+import { locatePhotos } from './geo'
 import { allLabels, setLabels } from './labels'
 import { listFolder } from './library'
 import { buildMenu } from './menu'
@@ -17,17 +18,19 @@ import { profilesFor, readProfile } from './cameraProfiles'
 import { importLuts, listLuts, lutsDir, readLut } from './luts'
 import { decodeRaw, encodeLinear, rawBusy, stopRaw } from './raw'
 import { registerRenderWorker } from './renderWorker'
+import { registerTileProtocol, TILE_SCHEME } from './tiles'
 import { loadEdit, saveEdit } from './sidecar'
 import type { FolderListing } from '../shared/types'
 
 const MAX_RECENT = 10
 
-// photo://thumb|preview|proxy|full/?p=<path>
+// photo://thumb|preview|proxy|full/?p=<path>; tile://osm/<z>/<x>/<y>.png (map tiles, see tiles.ts)
 protocol.registerSchemesAsPrivileged([
   {
     scheme: 'photo',
     privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true }
-  }
+  },
+  TILE_SCHEME
 ])
 
 let win: BrowserWindow | null = null
@@ -225,6 +228,7 @@ function registerIpc(): void {
     return kind ? getMeta(abs, kind) : null
   })
 
+  ipcMain.handle('geo:locate', (_e, dir: unknown, subfolders: unknown) => locatePhotos(dir, subfolders))
   ipcMain.handle('labels:set', (_e, dir: unknown, labels: unknown) => setLabels(assertAllowed(dir), labels))
   ipcMain.handle('labels:all', () => allLabels())
   ipcMain.handle('files:move', (_e, files: unknown, dest: unknown) => moveFiles(files, dest))
@@ -284,6 +288,7 @@ function registerIpc(): void {
 
 app.whenReady().then(() => {
   registerPhotoProtocol()
+  registerTileProtocol()
   registerIpc()
   registerRenderWorker()
   void refreshMenu()

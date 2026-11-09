@@ -13,15 +13,34 @@ function labelStyle(label: string): React.CSSProperties {
 
 const sameLabel = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
 
-export function LabelChips({ labels }: { labels?: string[] }): React.JSX.Element | null {
+/**
+ * The labels as chips. With `max`, only the first `max` show, then a "+N" chip that lists all of
+ * them on hover and calls `onMore` on click.
+ */
+export function LabelChips({
+  labels,
+  max,
+  onMore
+}: {
+  labels?: string[]
+  max?: number
+  onMore?(e: React.MouseEvent<HTMLButtonElement>): void
+}): React.JSX.Element | null {
   if (!labels?.length) return null
+  const shown = max !== undefined ? labels.slice(0, max) : labels
+  const more = labels.length - shown.length
   return (
     <span className="chips">
-      {labels.map((l) => (
+      {shown.map((l) => (
         <span key={l} className="chip" style={labelStyle(l)}>
           {l}
         </span>
       ))}
+      {more > 0 && (
+        <button className="chip more" title={labels.join(' · ')} aria-label={`${more} more: ${labels.slice(shown.length).join(', ')}`} onClick={onMore}>
+          +{more}
+        </button>
+      )}
     </span>
   )
 }

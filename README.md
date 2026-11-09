@@ -29,6 +29,13 @@ Personal photo browser and editor (Electron + React + TypeScript).
 Thumbnails and previews are cached in the app's user-data folder (`cache/`).
 Folder labels are kept in the same folder, in `labels.json`, keyed by the absolute folder path.
 
+## Map view
+
+**Map** at the left of the toolbar shows the photos of the open folder (and its subfolders) on an
+OpenStreetMap map, from the GPS data in their EXIF. Map tiles are downloaded by the app and kept in
+`TileCache/` in the user-data folder; the GPS index is `gps-index.json` in the same folder. No API key
+is needed. Viewing the map sends the map areas you look at to the OpenStreetMap tile server.
+
 ## Camera profiles (DCP)
 
 For RAW files, the **Camera** menu in the editor's Profile section lists Adobe camera profiles

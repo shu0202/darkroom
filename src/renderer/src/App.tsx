@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { defaultParams } from '../../shared/edits'
 import type { Preset } from '../../shared/presets'
-import type { FolderEntry, FolderListing, MoveResult } from '../../shared/types'
+import type { FolderEntry, FolderListing, MediaEntry, MoveResult } from '../../shared/types'
 import Grid from './components/Grid'
 import { LabelChips, LabelPopover } from './components/Labels'
 import Editor from './components/Editor'
+import MapView from './components/MapView'
+import Trail from './components/Trail'
 import Viewer from './components/Viewer'
 import { useFolderDrop } from './lib/drag'
 
@@ -26,12 +28,28 @@ const NOTICE_MS = 10_000
 const MIN_THUMB = 100
 const MAX_THUMB = 360
 const DEFAULT_THUMB = 180
+const VIEW_KEY = 'darkroom.view'
+type View = 'library' | 'map'
+
+function savedView(): View {
+  try {
+    return localStorage.getItem(VIEW_KEY) === 'map' ? 'map' : 'library'
+  } catch {
+    return 'library'
+  }
+}
+
 const photos = (n: number): string => `${n} photo${n === 1 ? '' : 's'}`
 const nameOf = (dir: string): string => dir.split(/[\\/]/).filter(Boolean).at(-1) ?? dir
 
 export default function App(): React.JSX.Element {
   const [listing, setListing] = useState<FolderListing | null>(null)
   const [openIndex, setOpenIndex] = useState<number | null>(null)
+  // The photos the viewer steps through: the folder's files, or the Map view's list when it opened one
+  const [openFiles, setOpenFiles] = useState<MediaEntry[] | null>(null)
+  const [view, setView] = useState<View>(savedView)
+  // Count for the toolbar in the Map view: photos with a location, of all photos it shows
+  const [mapCount, setMapCount] = useState<{ located: number; total: number } | null>(null)
   const [editing, setEditing] = useState(false)
   const [thumbSize, setThumbSize] = useState(DEFAULT_THUMB)
   const [error, setError] = useState<string | null>(null)
@@ -47,6 +65,7 @@ export default function App(): React.JSX.Element {
       if (next) {
         setListing(next)
         setOpenIndex(null)
+        setOpenFiles(null)
         setEditing(false)
         setLabelTarget(null)
         setNotice(null)
@@ -67,6 +86,7 @@ export default function App(): React.JSX.Element {
     const offClosed = window.api.onFolderClosed(() => {
       setListing(null)
       setOpenIndex(null)
+      setOpenFiles(null)
       setEditing(false)
       setLabelTarget(null)
       setError(null)
@@ -98,17 +118,30 @@ export default function App(): React.JSX.Element {
     return () => clearTimeout(t)
   }, [notice])
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(VIEW_KEY, view)
+    } catch {
+      // the view is only a convenience
+    }
+  }, [view])
+
   const openFolder = (): void => void load(() => window.api.openFolder())
   const openEditor = useCallback(() => setEditing(true), [])
 
   // Keeps the grid's "edited" badge and the edited thumbnails in step with the sidecar files
   const markEdited = useCallback(
-    (path: string, edited: boolean) =>
+    (path: string, edited: boolean) => {
       setListing((l) => {
         // Every save gets a new time, so the grid and the viewer load the new render
         if (!l || !l.files.some((f) => f.path === path)) return l
         return { ...l, files: l.files.map((f) => (f.path === path ? { ...f, edited, editedAt: Date.now() } : f)) }
-      }),
+      })
+      // Photos from subfolders that the Map view opened
+      setOpenFiles((files) =>
+        files?.map((f) => (f.path === path ? { ...f, edited, editedAt: Date.now() } : f)) ?? null
+      )
+    },
     []
   )
   const goTo = (dir: string): void => void load(() => window.api.listFolder(dir))
@@ -185,6 +218,14 @@ export default function App(): React.JSX.Element {
     setLabelTarget({ path: folder.path, name: folder.name, at })
   const closeLabels = useCallback(() => setLabelTarget(null), [])
 
+  const editCurrentLabels = (el: HTMLElement): void => {
+    if (!listing) return
+    const r = el.getBoundingClientRect()
+    editLabels({ path: listing.path, name: listing.trail.at(-1)?.name ?? listing.path }, { x: r.left, y: r.bottom + 4 })
+  }
+
+  const shownFiles = openFiles ?? listing?.files ?? []
+
   const labelsOf = (dir: string): string[] =>
     listing?.path === dir
       ? listing.labels
@@ -194,38 +235,29 @@ export default function App(): React.JSX.Element {
     <div className="app">
       {listing && (
         <header className="toolbar">
-          <nav className="trail" aria-label="Folder path">
-            {listing.trail.map((t, i) => (
-              <span key={t.path}>
-                {i > 0 && <span className="sep">/</span>}
-                <button
-                  className={trailDrop.over === t.path ? 'link drop-target' : 'link'}
-                  disabled={i === listing.trail.length - 1}
-                  onClick={() => goTo(t.path)}
-                  {...trailDrop.dropProps(t.path)}
-                >
-                  {t.name}
-                </button>
-              </span>
-            ))}
-          </nav>
-          <LabelChips labels={listing.labels} />
+          <div className="view-switch" role="group" aria-label="View">
+            <button aria-pressed={view === 'library'} onClick={() => setView('library')}>
+              Library
+            </button>
+            <button aria-pressed={view === 'map'} onClick={() => setView('map')}>
+              Map
+            </button>
+          </div>
+          <span className="toolbar-sep" aria-hidden="true" />
+          <Trail trail={listing.trail} over={trailDrop.over} dropProps={trailDrop.dropProps} onGo={goTo} />
+          <LabelChips labels={listing.labels} max={1} onMore={(e) => editCurrentLabels(e.currentTarget)} />
           <button
             className="icon small label-edit"
             title="Edit labels of this folder"
-            onClick={(e) => {
-              const r = e.currentTarget.getBoundingClientRect()
-              editLabels({ path: listing.path, name: listing.trail.at(-1)?.name ?? listing.path }, {
-                x: r.left,
-                y: r.bottom + 4
-              })
-            }}
+            onClick={(e) => editCurrentLabels(e.currentTarget)}
           >
             {listing.labels.length ? 'Edit' : '+ Label'}
           </button>
           <div className="spacer" />
           <span className="muted">
-            {listing.files.length} photo{listing.files.length === 1 ? '' : 's'}
+            {view === 'map' && mapCount
+              ? `${mapCount.located} of ${photos(mapCount.total)} on the map`
+              : photos(listing.files.length)}
           </span>
           <input
             type="range"
@@ -255,13 +287,27 @@ export default function App(): React.JSX.Element {
         </div>
       )}
 
-      {listing ? (
+      {listing && view === 'map' ? (
+        <MapView
+          key={listing.path}
+          listing={listing}
+          size={thumbSize}
+          onCount={setMapCount}
+          onOpenFile={(files, index) => {
+            setOpenFiles(files)
+            setOpenIndex(index)
+          }}
+        />
+      ) : listing ? (
         <Grid
           key={`grid:${listing.path}`}
           listing={listing}
           size={thumbSize}
           onOpenFolder={goTo}
-          onOpenFile={setOpenIndex}
+          onOpenFile={(i) => {
+            setOpenFiles(null)
+            setOpenIndex(i)
+          }}
           onEditLabels={editLabels}
           onMoveFiles={dropOnFolder}
           onApplyPreset={(paths, preset, amount) => void applyPresetTo(paths, preset, amount)}
@@ -290,15 +336,15 @@ export default function App(): React.JSX.Element {
         />
       )}
 
-      {listing && openIndex !== null && listing.files[openIndex] && (editing ? (
+      {listing && openIndex !== null && shownFiles[openIndex] && (editing ? (
         <Editor
-          file={listing.files[openIndex]}
+          file={shownFiles[openIndex]}
           onClose={() => setEditing(false)}
           onSaved={markEdited}
         />
       ) : (
         <Viewer
-          files={listing.files}
+          files={shownFiles}
           index={openIndex}
           onIndex={setOpenIndex}
           onClose={() => setOpenIndex(null)}

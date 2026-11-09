@@ -1698,3 +1698,336 @@ input[type='range']:focus-visible::-webkit-slider-thumb {
   color: var(--text);
   text-align: right;
 }
+
+/* Toolbar: Library / Map switch, short path, "+N" labels */
+.view-switch {
+  display: flex;
+  flex-shrink: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.view-switch button {
+  border: none;
+  border-radius: 0;
+  padding: 5px 14px;
+  color: #b5b5b5;
+}
+.view-switch button[aria-pressed='true'] {
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+  cursor: default;
+}
+.toolbar-sep {
+  width: 1px;
+  height: 20px;
+  flex-shrink: 0;
+  background: var(--line);
+}
+.trail {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+.trail-more {
+  position: relative;
+}
+.trail-more > button {
+  color: var(--muted);
+}
+.trail-more > button.open {
+  background: #2a2a2a;
+  border-radius: 4px;
+  color: var(--text);
+}
+.trail-menu {
+  position: absolute;
+  z-index: 25;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 200px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid #3a3a3a;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+.trail-menu button {
+  text-align: left;
+  background: none;
+  border: 1px solid transparent;
+  padding: 6px 10px;
+}
+.trail-menu button:hover {
+  background: #2a2a2a;
+}
+.trail-menu button.drop-target {
+  background: #1c2a3d;
+  border-color: var(--accent);
+}
+.chip.more {
+  border-color: #3a3a3a;
+  background: #262626;
+  color: #c4c4c4;
+  cursor: pointer;
+}
+button.chip.more:hover {
+  background: #333;
+  border-color: #555;
+  color: var(--text);
+}
+
+/* Map view */
+.map-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.map-area {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+/* Its own stacking context: Leaflet's panes use z-index up to 1000 and must stay under the viewer */
+.map {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+.map-area > :not(.map) {
+  z-index: 1;
+}
+.leaflet-container {
+  background: #1a1c1f;
+  font: inherit;
+}
+/* OpenStreetMap's light tiles, turned dark to match the app */
+.map-tiles {
+  filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.85) saturate(0.55);
+}
+.leaflet-container .leaflet-control-attribution {
+  background: rgba(20, 20, 20, 0.85);
+  color: #9a9a9a;
+  font-size: 11px;
+}
+.leaflet-control-attribution a {
+  color: var(--accent);
+}
+.map-photo {
+  border-radius: 50%;
+  border: 2px solid #fff;
+  overflow: hidden;
+  background: var(--tile);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+}
+.map-photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.leaflet-marker-icon.map-cluster {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #2b6fd1;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  color: #fff;
+  font-weight: 700;
+  box-shadow: 0 0 0 5px rgba(79, 156, 255, 0.22);
+}
+.map-option {
+  position: absolute;
+  left: 16px;
+  top: 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  background: var(--panel);
+  border: 1px solid #3a3a3a;
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+.map-controls {
+  position: absolute;
+  right: 16px;
+  top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.map-zoom {
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid #3a3a3a;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.map-zoom button + button {
+  border-top: 1px solid var(--line);
+}
+.map-controls button.icon {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-content: center;
+  border-radius: 0;
+}
+.map-controls button.map-fit {
+  background: var(--panel);
+  border: 1px solid #3a3a3a;
+  border-radius: 8px;
+}
+.map-status {
+  position: absolute;
+  left: 50%;
+  top: 16px;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(29, 29, 29, 0.92);
+  border: 1px solid #3a3a3a;
+  color: var(--muted);
+  pointer-events: none;
+}
+.map-popup {
+  position: absolute;
+  width: 280px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transform: translate(24px, -50%);
+  background: var(--panel);
+  border: 1px solid #3a3a3a;
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+.map-popup-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.map-popup-head strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.map-popup-photo,
+.map-popup-grid button {
+  padding: 0;
+  border: none;
+  overflow: hidden;
+  background: var(--tile);
+}
+.map-popup-photo {
+  border-radius: 6px;
+  height: 160px;
+}
+.map-popup img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.map-popup-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+.map-popup-grid button {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: 4px;
+}
+.map-popup-grid span {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  font-weight: 600;
+}
+.map-popup-actions {
+  display: flex;
+  gap: 8px;
+}
+.map-popup-actions .primary {
+  flex: 1;
+}
+
+/* Filmstrip under the map */
+.filmstrip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 16px 12px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+.filmstrip-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.filmstrip-tabs {
+  display: flex;
+  gap: 4px;
+  flex: 1;
+}
+.filmstrip-tabs button {
+  background: none;
+  border-color: transparent;
+  padding: 4px 10px;
+  color: #b5b5b5;
+}
+.filmstrip-tabs button[aria-selected='true'] {
+  background: #2a2a2a;
+  border-color: #3a3a3a;
+  color: var(--text);
+  font-weight: 600;
+}
+.filmstrip-row {
+  display: flex;
+  gap: 8px;
+  height: var(--strip-h);
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.strip-thumb {
+  position: relative;
+  flex: 0 0 auto;
+  height: 100%;
+  aspect-ratio: 3 / 2;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--tile);
+}
+.strip-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.strip-thumb.active {
+  border-color: var(--accent);
+}
+.strip-thumb .badge {
+  right: 4px;
+  bottom: 4px;
+}
+.filmstrip-empty {
+  align-self: center;
+}

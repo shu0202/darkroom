@@ -174,6 +174,23 @@ Estimate: 3–6 weeks.
 - [ ] Lightroom `.xmp` / `.lrtemplate` preset import (approximate mapping): after masks, so presets with Clarity, Texture, Dehaze and masks lose less
   - [ ] Preset groups (an imported pack keeps its group name), favorites and search, for large preset collections
 
+## Map view (like Lightroom Classic's Map module)
+
+Separate from the phases above; can be done between them. Design mock-up: a Design canvas on claude.ai (not in the repo).
+
+- [x] **Step 1 — read-only map** (`src/main/geo.ts`, `src/main/tiles.ts`, `MapView.tsx`)
+  - [x] **Library | Map** switch at the left of the toolbar; the choice is remembered (`localStorage`)
+  - [x] Toolbar: a deep path shows `… / parent / current` (at most 3 items); **…** opens a menu of the hidden parent folders, which also take dropped photos. Folder labels show the first label and a **+N** chip (hover: all labels; click: the label editor). The thumbnail size slider stays at the right; in the Map view it sets the filmstrip height
+  - [x] GPS from EXIF with `exifr` (latitude, longitude, DateTimeOriginal); 0, 0 is ignored. Results are cached in `<userData>/gps-index.json` by path, size and time, so only new or changed files are read again
+  - [x] Tiles: OpenStreetMap through a `tile://osm/z/x/y.png` protocol in the main process (the page's CSP only adds `tile:`), with a `User-Agent` that names the app, 2 connections at a time and a disk cache in `<userData>/TileCache` (30 days; an old tile is used when the network is off). Shown dark with a CSS filter
+  - [x] Leaflet 1.9 + `leaflet.markercluster`: one pin per photo (its thumbnail), clusters with a count. Click a cluster or a pin: a popup with thumbnails, the time range, the coordinates (one photo), **Open** (the viewer, through these photos) and **Zoom In**
+  - [x] **Include subfolders** (on by default, remembered); the map fits all pins when it opens; zoom and **Show all photos** buttons
+  - [x] Filmstrip under the map: **In view** (photos in the visible area), **All**, **No location**; click = show on the map, double-click = open
+  - [ ] CR3 / RAF: check if `exifr` reads their GPS; if not, use LibRaw's GPS data
+- [ ] **Step 2 — geotag by hand**: drag photos from the filmstrip onto the map, drag a pin to move it, **Remove location**; sidecar group `location` (`lat`, `lon`, `source`), which overrides EXIF; each change one Undo step
+- [ ] **Step 3 — GPX tracklogs**: load a `.gpx`, draw the track, camera clock offset with a live preview, maximum time from the track, **Auto-tag**
+- [ ] **Step 4 — saved locations, search, export**: named circles with a photo count (a private one never gets GPS on export), place search (Nominatim, 1 request/s, cached), **Include location** in the export dialog (off by default)
+
 ## Phase 5 — Calibration
 
 Tune the phase 3 and phase 4 tools against reference photos before new tools are added on top of them.

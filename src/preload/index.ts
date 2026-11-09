@@ -6,6 +6,7 @@ const api: DarkroomApi = {
   listFolder: (path) => ipcRenderer.invoke('library:list', path),
   restoreLastFolder: () => ipcRenderer.invoke('library:restore'),
   getMeta: (path) => ipcRenderer.invoke('photo:meta', path),
+  locatePhotos: (path, subfolders) => ipcRenderer.invoke('geo:locate', path, subfolders),
   setLabels: (path, labels) => ipcRenderer.invoke('labels:set', path, labels),
   allLabels: () => ipcRenderer.invoke('labels:all'),
   moveFiles: (files, dest) => ipcRenderer.invoke('files:move', files, dest),

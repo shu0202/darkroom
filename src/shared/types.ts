@@ -48,6 +48,15 @@ export interface PhotoMeta {
   takenAt?: string
 }
 
+/** A photo for the Map view: its location from EXIF GPS, when it has one */
+export interface GeoPhoto {
+  file: MediaEntry
+  lat?: number
+  lon?: number
+  /** DateTimeOriginal, ISO 8601 */
+  takenAt?: string
+}
+
 /** View → Zoom In / Zoom Out / Actual Size / Zoom to Fit */
 export type ZoomCommand = 'in' | 'out' | 'actual' | 'fit'
 
@@ -124,6 +133,8 @@ export interface DarkroomApi {
   listFolder(path: string): Promise<FolderListing>
   restoreLastFolder(): Promise<FolderListing | null>
   getMeta(path: string): Promise<PhotoMeta | null>
+  /** The photos of a folder (and its subfolders, if asked) with their GPS location */
+  locatePhotos(path: string, subfolders: boolean): Promise<GeoPhoto[]>
   /** Replaces the labels of a folder. Returns the labels as saved (trimmed, without duplicates). */
   setLabels(path: string, labels: string[]): Promise<string[]>
   /** Every label in use on any folder */
