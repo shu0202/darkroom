@@ -73,6 +73,21 @@ export interface Place {
   bounds?: [number, number, number, number]
 }
 
+/** The Map view's tile server and place search service */
+export interface MapServices {
+  /** https URL template with {z}, {x} and {y} */
+  tileUrl: string
+  /** https URL of a Nominatim-compatible /search endpoint */
+  searchUrl: string
+}
+
+export interface MapServicesInfo extends MapServices {
+  /** The tile:// host for tileUrl: tile://<tileKey>/<z>/<x>/<y>.png */
+  tileKey: string
+  /** The OpenStreetMap services */
+  defaults: MapServices
+}
+
 /** A location change for one photo: a location, null (no location), or undefined (back to EXIF GPS) */
 export interface LocationChange {
   path: string
@@ -159,8 +174,12 @@ export interface DarkroomApi {
   locatePhotos(path: string, subfolders: boolean): Promise<GeoPhoto[]>
   /** Saves locations in the photos' sidecars (the photo files never change) */
   setLocations(changes: LocationChange[]): Promise<void>
-  /** Places that match a search text (OpenStreetMap Nominatim), best first */
+  /** Places that match a search text (OpenStreetMap Nominatim or the search URL set), best first */
   searchPlaces(query: string): Promise<Place[]>
+  /** The map tile server and place search service in use */
+  getMapServices(): Promise<MapServicesInfo>
+  /** Saves new map services (null = OpenStreetMap). Rejects when a URL is not https or not valid. */
+  setMapServices(services: MapServices | null): Promise<MapServicesInfo>
   /** Replaces the labels of a folder. Returns the labels as saved (trimmed, without duplicates). */
   setLabels(path: string, labels: string[]): Promise<string[]>
   /** Every label in use on any folder */

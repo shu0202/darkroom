@@ -7,6 +7,10 @@ export interface Settings {
   lastFolder?: string
   /** Opened root folders, newest first */
   recent?: string[]
+  /** Map tile server, a template with {z}/{x}/{y}; missing = OpenStreetMap (see mapServices.ts) */
+  tileUrl?: string
+  /** Nominatim-compatible /search endpoint; missing = OpenStreetMap Nominatim */
+  searchUrl?: string
 }
 
 const file = (): string => path.join(app.getPath('userData'), 'settings.json')

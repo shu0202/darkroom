@@ -1,12 +1,12 @@
 import { net } from 'electron'
 import type { Place } from '../shared/types'
+import { getMapServices } from './mapServices'
 import { USER_AGENT } from './tiles'
 
-// Place search for the Map view, with OpenStreetMap's Nominatim. Its usage policy asks for a
-// User-Agent that names the app, at most one request per second, cached results and no search
-// while the user types; the Map view searches only on Enter.
-
-const SOURCE = 'https://nominatim.openstreetmap.org/search'
+// Place search for the Map view, with OpenStreetMap's Nominatim or another Nominatim-compatible
+// service set in Map Services… (see mapServices.ts). Nominatim's usage policy asks for a User-Agent
+// that names the app, at most one request per second, cached results and no search while the user
+// types; the Map view searches only on Enter. These rules stay the same for any service.
 const MIN_GAP_MS = 1100
 const MAX_RESULTS = 6
 const MAX_QUERY = 200
@@ -41,7 +41,9 @@ function toPlace(r: NominatimResult): Place | null {
 export async function searchPlaces(raw: unknown): Promise<Place[]> {
   const query = typeof raw === 'string' ? raw.trim().slice(0, MAX_QUERY) : ''
   if (!query) return []
-  const key = query.toLowerCase()
+  const { searchUrl } = await getMapServices()
+  // Results of one service are not answers for another
+  const key = `${searchUrl}\n${query.toLowerCase()}`
   const hit = cache.get(key)
   if (hit) return hit
 
@@ -50,10 +52,16 @@ export async function searchPlaces(raw: unknown): Promise<Place[]> {
     const wait = lastAt + MIN_GAP_MS - Date.now()
     if (wait > 0) await new Promise((r) => setTimeout(r, wait))
     lastAt = Date.now()
-    const url = `${SOURCE}?format=jsonv2&limit=${MAX_RESULTS}&q=${encodeURIComponent(query)}`
-    const res = await net.fetch(url, { headers: { 'User-Agent': USER_AGENT, 'Accept-Language': 'en' } })
+    const url = new URL(searchUrl)
+    url.searchParams.set('format', 'jsonv2')
+    url.searchParams.set('limit', String(MAX_RESULTS))
+    url.searchParams.set('q', query)
+    const res = await net.fetch(url.toString(), { headers: { 'User-Agent': USER_AGENT, 'Accept-Language': 'en' } })
     if (!res.ok) throw new Error(`Place search failed (HTTP ${res.status})`)
-    const list = ((await res.json()) as NominatimResult[]).map(toPlace).filter((p): p is Place => p !== null)
+    // Another service may answer in another shape
+    const data: unknown = await res.json().catch(() => null)
+    if (!Array.isArray(data)) throw new Error('The search service did not answer like Nominatim')
+    const list = (data as NominatimResult[]).map(toPlace).filter((p): p is Place => p !== null)
     if (cache.size >= CACHE_SIZE) cache.delete(cache.keys().next().value!)
     cache.set(key, list)
     return list

@@ -4,9 +4,10 @@ import 'leaflet.markercluster'
 import 'leaflet/dist/leaflet.css'
 import 'leaflet.markercluster/dist/MarkerCluster.css'
 import type { GeoLocation } from '../../../shared/edits'
-import type { FolderListing, GeoPhoto, MediaEntry, Place as SearchPlace } from '../../../shared/types'
+import type { FolderListing, GeoPhoto, MapServicesInfo, MediaEntry, Place as SearchPlace } from '../../../shared/types'
 import { MIME, readFileDrag, startFileDrag } from '../lib/drag'
 import { thumbUrl } from '../lib/format'
+import MapServicesDialog from './MapServicesDialog'
 
 const SUBFOLDERS_KEY = 'darkroom.map.subfolders'
 const MIN_THUMB = 100
@@ -14,6 +15,8 @@ const MAX_THUMB = 360
 /** Zoom for one photo, and the most that "fit all" zooms in */
 const PHOTO_ZOOM = 16
 const POPUP_THUMBS = 8
+/** How long the full map data credit shows when the map opens */
+const CREDIT_MS = 5000
 
 type Tab = 'view' | 'all' | 'none'
 
@@ -109,6 +112,10 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice }
   const [anchor, setAnchor] = useState<string | null>(null)
   const [dropping, setDropping] = useState(false)
   const [menu, setMenu] = useState<PinMenu | null>(null)
+  // The map data credit: shown in full when the map opens, then folded into a small (i) button
+  const [creditOpen, setCreditOpen] = useState(true)
+  const [services, setServices] = useState<MapServicesInfo | null>(null)
+  const [servicesOpen, setServicesOpen] = useState(false)
 
   const box = useRef<HTMLDivElement>(null)
   const mapRef = useRef<L.Map | null>(null)
@@ -151,12 +158,6 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice }
       minZoom: 2,
       maxZoom: 19
     }).setView([20, 0], 2)
-    L.tileLayer('tile://osm/{z}/{x}/{y}.png', { maxZoom: 19, className: 'map-tiles' }).addTo(map)
-    // Links open in the browser: the window's open handler takes target="_blank"
-    L.control
-      .attribution({ prefix: false })
-      .addAttribution('© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors')
-      .addTo(map)
 
     const layer = L.markerClusterGroup({
       showCoverageOnHover: false,
@@ -193,7 +194,9 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice }
     map.on('click movestart', () => {
       setPopup(null)
       setMenu(null)
+      setCreditOpen(false)
     })
+    const foldCredit = setTimeout(() => setCreditOpen(false), CREDIT_MS)
     mapRef.current = map
     layerRef.current = layer
     track()
@@ -202,10 +205,28 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice }
     const resize = new ResizeObserver(() => map.invalidateSize())
     resize.observe(box.current!)
     return () => {
+      clearTimeout(foldCredit)
       resize.disconnect()
       map.remove()
       mapRef.current = null
       layerRef.current = null
+    }
+  }, [])
+
+  // The tile layer of the tile server in use; a new server (Map Services…) swaps the tile:// host
+  const tileKey = services?.tileKey
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !tileKey) return
+    const tiles = L.tileLayer(`tile://${tileKey}/{z}/{x}/{y}.png`, { maxZoom: 19, className: 'map-tiles' }).addTo(map)
+    return () => void tiles.remove()
+  }, [tileKey])
+
+  useEffect(() => {
+    let live = true
+    void window.api.getMapServices().then((s) => live && setServices(s))
+    return () => {
+      live = false
     }
   }, [])
 
@@ -460,6 +481,18 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice }
               <path d="M1 5 V1 H5 M11 1 H15 V5 M15 11 V15 H11 M5 15 H1 V11" />
             </svg>
           </button>
+          <button
+            className="icon map-settings"
+            aria-label="Map Services…"
+            title="Map Services…"
+            disabled={!services}
+            onClick={() => setServicesOpen(true)}
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+              <circle cx="8" cy="8" r="2.2" />
+              <path d="M8 1.5 V3.5 M8 12.5 V14.5 M1.5 8 H3.5 M12.5 8 H14.5 M3.4 3.4 L4.8 4.8 M11.2 11.2 L12.6 12.6 M3.4 12.6 L4.8 11.2 M11.2 4.8 L12.6 3.4" strokeLinecap="round" />
+            </svg>
+          </button>
         </div>
 
         <div className="map-top">
@@ -479,6 +512,43 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice }
             onOpen={open}
             onRemove={() => removeLocation(popup.photos)}
             map={mapRef.current}
+          />
+        )}
+
+        {/* OpenStreetMap's licence asks for this credit; it may fold away once the map is in use */}
+        <div className={creditOpen ? 'map-credit open' : 'map-credit'}>
+          {creditOpen && (
+            <span>
+              ©{' '}
+              {/* Links open in the browser: the window's open handler takes target="_blank" */}
+              <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
+                OpenStreetMap
+              </a>{' '}
+              contributors
+            </span>
+          )}
+          <button
+            className="icon"
+            aria-label="Map data credit"
+            aria-expanded={creditOpen}
+            title="Map data"
+            onClick={() => setCreditOpen((o) => !o)}
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+              <circle cx="8" cy="8" r="6.5" />
+              <path d="M8 7.2 V11.5 M8 4.6 V4.8" strokeLinecap="round" />
+            </svg>
+          </button>
+        </div>
+
+        {servicesOpen && services && (
+          <MapServicesDialog
+            services={services}
+            onClose={() => setServicesOpen(false)}
+            onSaved={(next) => {
+              setServices(next)
+              setServicesOpen(false)
+            }}
           />
         )}
 

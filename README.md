@@ -44,6 +44,16 @@ photo file never changes.
 The search bar at the top of the map (⌘F) finds places with OpenStreetMap's Nominatim service: press
 Enter to search. The search text is sent to Nominatim.
 
+### Map services
+
+The gear button under the map's zoom buttons opens **Map Services…**. There you can set another tile
+server (an `https://` URL template with `{z}`, `{x}` and `{y}`) and another Nominatim-compatible place
+search (`https://…/search`), for example if OpenStreetMap asks apps to move. The values are saved in
+`settings.json` (`tileUrl`, `searchUrl`) in the user-data folder; **Reset to OpenStreetMap** goes back
+to the defaults. Each tile server gets its own folder in `TileCache/`. Tiles are kept as long as the
+server's cache headers say (at least 7 days when it sends none) and are then checked with a conditional
+request. Check the usage policy of a service before you use it; the map credit stays OpenStreetMap's.
+
 ## Camera profiles (DCP)
 
 For RAW files, the **Camera** menu in the editor's Profile section lists Adobe camera profiles

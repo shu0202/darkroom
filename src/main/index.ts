@@ -9,6 +9,7 @@ import { allowExportFolder, exportPhoto, wasExported } from './export'
 import { getFullSource, getMeta, getPreview, getProxy, getThumb } from './images'
 import { locatePhotos, setLocations } from './geo'
 import { searchPlaces } from './places'
+import { mapServicesInfo, setMapServices } from './mapServices'
 import { allLabels, setLabels } from './labels'
 import { listFolder } from './library'
 import { buildMenu } from './menu'
@@ -25,7 +26,7 @@ import type { FolderListing } from '../shared/types'
 
 const MAX_RECENT = 10
 
-// photo://thumb|preview|proxy|full/?p=<path>; tile://osm/<z>/<x>/<y>.png (map tiles, see tiles.ts)
+// photo://thumb|preview|proxy|full/?p=<path>; tile://<server>/<z>/<x>/<y>.png (map tiles, see tiles.ts)
 protocol.registerSchemesAsPrivileged([
   {
     scheme: 'photo',
@@ -232,6 +233,8 @@ function registerIpc(): void {
   ipcMain.handle('geo:locate', (_e, dir: unknown, subfolders: unknown) => locatePhotos(dir, subfolders))
   ipcMain.handle('geo:set', (_e, changes: unknown) => setLocations(changes))
   ipcMain.handle('geo:search', (_e, query: unknown) => searchPlaces(query))
+  ipcMain.handle('geo:services', () => mapServicesInfo())
+  ipcMain.handle('geo:setServices', (_e, services: unknown) => setMapServices(services))
   ipcMain.handle('labels:set', (_e, dir: unknown, labels: unknown) => setLabels(assertAllowed(dir), labels))
   ipcMain.handle('labels:all', () => allLabels())
   ipcMain.handle('files:move', (_e, files: unknown, dest: unknown) => moveFiles(files, dest))

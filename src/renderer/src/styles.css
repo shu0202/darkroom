@@ -1809,13 +1809,42 @@ button.chip.more:hover {
 .map-tiles {
   filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.85) saturate(0.55);
 }
-.leaflet-container .leaflet-control-attribution {
-  background: rgba(20, 20, 20, 0.85);
-  color: #9a9a9a;
+.map-credit {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 999px;
+  color: #8a8a8a;
   font-size: 11px;
 }
-.leaflet-control-attribution a {
-  color: var(--accent);
+.map-credit.open {
+  padding-left: 10px;
+  background: rgba(20, 20, 20, 0.8);
+}
+.map-credit a {
+  color: #b5b5b5;
+  text-decoration: none;
+}
+.map-credit a:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+.map-credit button.icon {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: grid;
+  place-content: center;
+  border-radius: 50%;
+  color: #8a8a8a;
+  opacity: 0.7;
+}
+.map-credit button.icon:hover {
+  opacity: 1;
+  color: var(--text);
 }
 .map-photo {
   border-radius: 50%;
@@ -1879,10 +1908,35 @@ button.chip.more:hover {
   place-content: center;
   border-radius: 0;
 }
-.map-controls button.map-fit {
+.map-controls button.map-fit,
+.map-controls button.map-settings {
   background: var(--panel);
   border: 1px solid #3a3a3a;
   border-radius: 8px;
+}
+.map-services {
+  width: min(520px, calc(100vw - 32px));
+}
+.map-services-field {
+  display: grid;
+  gap: 4px;
+}
+.map-services-field > span {
+  color: var(--muted);
+}
+.map-services-field input {
+  font: inherit;
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--tile);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+.map-services-field input:focus {
+  outline: none;
+  border-color: var(--accent);
 }
 .map-status {
   align-self: center;
