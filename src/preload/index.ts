@@ -9,6 +9,7 @@ const api: DarkroomApi = {
   locatePhotos: (path, subfolders) => ipcRenderer.invoke('geo:locate', path, subfolders),
   // undefined does not survive IPC as a value, so "back to EXIF" travels as a missing field
   setLocations: (changes) => ipcRenderer.invoke('geo:set', changes.map((c) => (c.location === undefined ? { path: c.path } : c))),
+  openTracks: () => ipcRenderer.invoke('geo:openTracks'),
   searchPlaces: (query) => ipcRenderer.invoke('geo:search', query),
   getMapServices: () => ipcRenderer.invoke('geo:services'),
   setMapServices: (services) => ipcRenderer.invoke('geo:setServices', services),

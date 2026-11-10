@@ -41,6 +41,11 @@ ones without one) and drag them onto the map. Drag a pin to move it; right-click
 location. Locations are saved in the photo's `.edit.json` sidecar and override the EXIF GPS; the
 photo file never changes.
 
+**Tracklog** (the route button at the right of the map) takes a `.gpx` file from a phone app, watch or
+GPS logger and gives photos the place where the track was at their capture time. Set **Camera clock**
+to the time zone the camera's clock was set to (the app guesses it first), check the orange rings on
+the map, then click **Auto-tag**.
+
 The search bar at the top of the map (⌘F) finds places with OpenStreetMap's Nominatim service: press
 Enter to search. The search text is sent to Nominatim.
 

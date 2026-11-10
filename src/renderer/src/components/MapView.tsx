@@ -7,7 +7,9 @@ import type { GeoLocation } from '../../../shared/edits'
 import type { FolderListing, GeoPhoto, MapServicesInfo, MediaEntry, Place as SearchPlace } from '../../../shared/types'
 import { MIME, readFileDrag, startFileDrag } from '../lib/drag'
 import { thumbUrl } from '../lib/format'
+import { guessOffset, matchPhotos, parseGpx, type Track } from '../lib/gpx'
 import MapServicesDialog from './MapServicesDialog'
+import TracklogPanel, { type MatchSummary } from './TracklogPanel'
 
 const SUBFOLDERS_KEY = 'darkroom.map.subfolders'
 const MIN_THUMB = 100
@@ -15,6 +17,7 @@ const MAX_THUMB = 360
 /** Zoom for one photo, and the most that "fit all" zooms in */
 const PHOTO_ZOOM = 16
 const POPUP_THUMBS = 8
+const TRACK_COLOR = '#f0a640'
 /** How long the full map data credit shows when the map opens */
 const CREDIT_MS = 5000
 
@@ -116,6 +119,15 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice }
   const [creditOpen, setCreditOpen] = useState(true)
   const [services, setServices] = useState<MapServicesInfo | null>(null)
   const [servicesOpen, setServicesOpen] = useState(false)
+  // GPX tracklogs: kept while the Map view is open (also across folders), not saved
+  const [trackOpen, setTrackOpen] = useState(false)
+  const [tracks, setTracks] = useState<Track[]>([])
+  const [trackLoading, setTrackLoading] = useState(false)
+  const [trackNote, setTrackNote] = useState<string | null>(null)
+  /** The camera clock's offset from UTC in minutes; null until a track is loaded */
+  const [offset, setOffset] = useState<number | null>(null)
+  const [maxGapMin, setMaxGapMin] = useState(5)
+  const [replace, setReplace] = useState(false)
 
   const box = useRef<HTMLDivElement>(null)
   const mapRef = useRef<L.Map | null>(null)
@@ -126,6 +138,8 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice }
   const fitPending = useRef(true)
   // The pin of the place found with the search bar
   const placeRef = useRef<L.Marker | null>(null)
+  const trackLayerRef = useRef<L.LayerGroup | null>(null)
+  const previewLayerRef = useRef<L.LayerGroup | null>(null)
 
   // Reads the locations; again when the folder or the subfolder setting changes
   useEffect(() => {
@@ -188,6 +202,9 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice }
       setPopup({ photos: [photo], at: L.latLng(photo.lat, photo.lon) })
     })
     map.addLayer(layer)
+    // Tracks under the pins; the Auto-tag preview over them
+    trackLayerRef.current = L.layerGroup().addTo(map)
+    previewLayerRef.current = L.layerGroup().addTo(map)
 
     const track = (): void => setBounds(map.getBounds())
     map.on('moveend', track)
@@ -421,6 +438,112 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice }
     placeRef.current = null
   }
 
+  // --- GPX tracklogs ---
+
+  // Auto-tag works on the filmstrip selection, else on every photo here
+  const trackTarget = selectedPhotos.length ? selectedPhotos : (photos ?? [])
+  const maxGapMs = maxGapMin * 60_000
+  const matches = useMemo(
+    () => (tracks.length && offset !== null ? matchPhotos(trackTarget, tracks, offset, maxGapMs) : []),
+    [trackTarget, tracks, offset, maxGapMs]
+  )
+  const taggable = useMemo(
+    () => matches.filter((m) => m.place && (replace || !isLocated(m.photo))),
+    [matches, replace]
+  )
+  const summary: MatchSummary | null =
+    tracks.length && offset !== null
+      ? {
+          target: trackTarget.length,
+          selection: selectedPhotos.length > 0,
+          taggable: taggable.length,
+          kept: matches.filter((m) => m.place && !replace && isLocated(m.photo)).length,
+          tooFar: matches.filter((m) => !m.place && m.reason === 'too-far').length,
+          noTime: matches.filter((m) => !m.place && m.reason === 'no-time').length
+        }
+      : null
+
+  const fitTracks = (list: Track[]): void => {
+    const pts = list.flatMap((t) => t.segments.flat())
+    if (pts.length) mapRef.current?.fitBounds(L.latLngBounds(pts.map((p) => [p.lat, p.lon])), { padding: [48, 48], maxZoom: PHOTO_ZOOM })
+  }
+
+  const loadTracks = async (): Promise<void> => {
+    setTrackLoading(true)
+    setTrackNote(null)
+    try {
+      const res = await window.api.openTracks()
+      if (!res) return
+      const added: Track[] = []
+      const problems = res.skipped.map((n) => `${n} could not be read`)
+      for (const f of res.files) {
+        try {
+          added.push(parseGpx(f))
+        } catch (err) {
+          problems.push(err instanceof Error ? err.message : String(err))
+        }
+      }
+      if (problems.length) setTrackNote(problems.join(' · '))
+      if (!added.length) return
+      const next = [...tracks, ...added]
+      setTracks(next)
+      // The first track sets a starting offset; later ones keep the user's
+      if (offset === null) setOffset(guessOffset(trackTarget, next, maxGapMs))
+      fitTracks(added)
+    } finally {
+      setTrackLoading(false)
+    }
+  }
+
+  const removeTrack = (id: string): void => {
+    const next = tracks.filter((t) => t.id !== id)
+    setTracks(next)
+    if (!next.length) setOffset(null)
+  }
+
+  const autoTag = (): void =>
+    void relocate(
+      taggable.map((m) => ({ photo: m.photo, place: m.place! })),
+      `Location set for ${photosText(taggable.length)} from the tracklog`
+    )
+
+  // The tracks as orange lines, with a dot at each start and end
+  useEffect(() => {
+    const group = trackLayerRef.current
+    if (!group) return
+    group.clearLayers()
+    for (const t of tracks) {
+      for (const seg of t.segments) {
+        L.polyline(
+          seg.map((p) => [p.lat, p.lon] as [number, number]),
+          { color: TRACK_COLOR, weight: 4, opacity: 0.9, interactive: false }
+        ).addTo(group)
+      }
+      const first = t.segments[0][0]
+      const lastSeg = t.segments[t.segments.length - 1]
+      const last = lastSeg[lastSeg.length - 1]
+      L.circleMarker([first.lat, first.lon], { radius: 6, color: TRACK_COLOR, weight: 3, fillColor: '#1a1c1f', fillOpacity: 1, interactive: false }).addTo(group)
+      L.circleMarker([last.lat, last.lon], { radius: 6, color: TRACK_COLOR, weight: 3, fillColor: TRACK_COLOR, fillOpacity: 1, interactive: false }).addTo(group)
+    }
+  }, [tracks])
+
+  // While the panel is open: hollow rings where Auto-tag would put each photo
+  useEffect(() => {
+    const group = previewLayerRef.current
+    if (!group) return
+    group.clearLayers()
+    if (!trackOpen) return
+    for (const m of taggable)
+      L.circleMarker([m.place!.lat, m.place!.lon], {
+        radius: 7,
+        color: TRACK_COLOR,
+        weight: 2,
+        fillColor: TRACK_COLOR,
+        fillOpacity: 0.25,
+        interactive: false
+      }).addTo(group)
+  }, [taggable, trackOpen])
+
   const showOnMap = (p: GeoPhoto): void => {
     if (!isLocated(p) || !mapRef.current) return
     const map = mapRef.current
@@ -482,6 +605,19 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice }
             </svg>
           </button>
           <button
+            className={trackOpen ? 'icon map-track active' : 'icon map-track'}
+            aria-label="Tracklog"
+            aria-pressed={trackOpen}
+            title="Tracklog (GPX)"
+            onClick={() => setTrackOpen((o) => !o)}
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+              <path d="M2 13 C 5 9, 6 11, 8 7 S 12 3, 14 3" />
+              <circle cx="2" cy="13" r="1.5" />
+              <circle cx="14" cy="3" r="1.5" />
+            </svg>
+          </button>
+          <button
             className="icon map-settings"
             aria-label="Map Services…"
             title="Map Services…"
@@ -494,6 +630,27 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice }
             </svg>
           </button>
         </div>
+
+        {trackOpen && (
+          <TracklogPanel
+            tracks={tracks}
+            loading={trackLoading}
+            note={trackNote}
+            offset={offset}
+            maxGapMin={maxGapMin}
+            replace={replace}
+            summary={summary}
+            onLoad={() => void loadTracks()}
+            onRemove={removeTrack}
+            onShow={(t) => fitTracks([t])}
+            onOffset={setOffset}
+            onGuess={() => setOffset(guessOffset(trackTarget, tracks, maxGapMs))}
+            onMaxGap={setMaxGapMin}
+            onReplace={setReplace}
+            onApply={autoTag}
+            onClose={() => setTrackOpen(false)}
+          />
+        )}
 
         <div className="map-top">
           <MapSearch onPick={goToPlace} onClear={clearPlace} />

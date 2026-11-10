@@ -7,7 +7,7 @@ import { kindOfFile } from './formats'
 import { getEditedFull, getEditedThumb } from './edited'
 import { allowExportFolder, exportPhoto, wasExported } from './export'
 import { getFullSource, getMeta, getPreview, getProxy, getThumb } from './images'
-import { locatePhotos, setLocations } from './geo'
+import { locatePhotos, readTracks, setLocations } from './geo'
 import { searchPlaces } from './places'
 import { mapServicesInfo, setMapServices } from './mapServices'
 import { allLabels, setLabels } from './labels'
@@ -233,6 +233,15 @@ function registerIpc(): void {
   ipcMain.handle('geo:locate', (_e, dir: unknown, subfolders: unknown) => locatePhotos(dir, subfolders))
   ipcMain.handle('geo:set', (_e, changes: unknown) => setLocations(changes))
   ipcMain.handle('geo:search', (_e, query: unknown) => searchPlaces(query))
+  ipcMain.handle('geo:openTracks', async () => {
+    const opts: Electron.OpenDialogOptions = {
+      title: 'Load Tracklog',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'GPS tracklogs', extensions: ['gpx'] }]
+    }
+    const res = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+    return res.canceled || !res.filePaths.length ? null : readTracks(res.filePaths)
+  })
   ipcMain.handle('geo:services', () => mapServicesInfo())
   ipcMain.handle('geo:setServices', (_e, services: unknown) => setMapServices(services))
   ipcMain.handle('labels:set', (_e, dir: unknown, labels: unknown) => setLabels(assertAllowed(dir), labels))

@@ -2,7 +2,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { app } from 'electron'
 import { parse as parseExif } from 'exifr'
-import type { GeoPhoto, MediaEntry } from '../shared/types'
+import type { GeoPhoto, MediaEntry, TrackFile } from '../shared/types'
 import { assertAllowed } from './access'
 import { listFolder } from './library'
 import { setLocation } from './sidecar'
@@ -17,9 +17,14 @@ interface IndexEntry {
   lat?: number
   lon?: number
   takenAt?: string
+  /** DateTimeOriginal as the camera's clock showed it, "YYYY-MM-DDTHH:mm:ss" with no time zone */
+  wallTime?: string
+  /** OffsetTimeOriginal (EXIF 2.31) in minutes east of UTC, when the camera wrote it */
+  tzOffset?: number
 }
 
-const INDEX_VERSION = 1
+// 2: wallTime and tzOffset, for matching photos to GPX tracklogs
+const INDEX_VERSION = 2
 const READ_AT_ONCE = 8
 const SAVE_DELAY_MS = 2000
 
@@ -64,11 +69,23 @@ const validCoord = (lat: unknown, lon: unknown): boolean =>
   // Cameras without a GPS fix often write 0, 0
   !(lat === 0 && lon === 0)
 
-async function readGps(file: string): Promise<Pick<IndexEntry, 'lat' | 'lon' | 'takenAt'>> {
+type Read = Pick<IndexEntry, 'lat' | 'lon' | 'takenAt' | 'wallTime' | 'tzOffset'>
+
+const pad = (n: number): string => String(n).padStart(2, '0')
+
+/** "+01:00" / "-05:30" → minutes east of UTC */
+function parseOffset(raw: unknown): number | undefined {
+  const m = typeof raw === 'string' ? /^([+-])(\d{2}):?(\d{2})$/.exec(raw.trim()) : null
+  if (!m) return undefined
+  const minutes = Number(m[2]) * 60 + Number(m[3])
+  return minutes > 14 * 60 ? undefined : m[1] === '-' ? -minutes : minutes
+}
+
+async function readGps(file: string): Promise<Read> {
   try {
     const e = (await parseExif(file, {
       tiff: true,
-      exif: { pick: ['DateTimeOriginal'] },
+      exif: { pick: ['DateTimeOriginal', 'OffsetTimeOriginal'] },
       gps: true,
       xmp: false,
       icc: false,
@@ -76,15 +93,22 @@ async function readGps(file: string): Promise<Pick<IndexEntry, 'lat' | 'lon' | '
       interop: false,
       makerNote: false,
       userComment: false
-    })) as { latitude?: number; longitude?: number; DateTimeOriginal?: unknown } | undefined
+    })) as { latitude?: number; longitude?: number; DateTimeOriginal?: unknown; OffsetTimeOriginal?: unknown } | undefined
     if (!e) return {}
-    const out: Pick<IndexEntry, 'lat' | 'lon' | 'takenAt'> = {}
+    const out: Read = {}
     if (validCoord(e.latitude, e.longitude)) {
       out.lat = e.latitude
       out.lon = e.longitude
     }
-    if (e.DateTimeOriginal instanceof Date && !Number.isNaN(e.DateTimeOriginal.getTime()))
-      out.takenAt = e.DateTimeOriginal.toISOString()
+    const d = e.DateTimeOriginal
+    if (d instanceof Date && !Number.isNaN(d.getTime())) {
+      out.takenAt = d.toISOString()
+      // exifr reads the zone-less EXIF time as this computer's local time, so the local fields
+      // give back what the camera's clock showed
+      out.wallTime = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+    }
+    const tz = parseOffset(e.OffsetTimeOriginal)
+    if (tz !== undefined) out.tzOffset = tz
     return out
   } catch {
     // A container exifr cannot read (for example some CR3 files): no location
@@ -102,7 +126,15 @@ async function locate(f: MediaEntry, idx: Map<string, IndexEntry>): Promise<GeoP
   const exif = entry.lat !== undefined && entry.lon !== undefined ? { lat: entry.lat, lon: entry.lon } : undefined
   // A location from the Map view (sidecar) wins; null hides the EXIF location
   const shown = f.location === undefined ? exif : (f.location ?? undefined)
-  return { file: f, lat: shown?.lat, lon: shown?.lon, exif, takenAt: entry.takenAt }
+  return {
+    file: f,
+    lat: shown?.lat,
+    lon: shown?.lon,
+    exif,
+    takenAt: entry.takenAt,
+    wallTime: entry.wallTime,
+    tzOffset: entry.tzOffset
+  }
 }
 
 /** Saves Map view locations in the photos' sidecars. */
@@ -138,4 +170,26 @@ export async function locatePhotos(dir: unknown, subfolders: unknown): Promise<G
   }
   await Promise.all(Array.from({ length: READ_AT_ONCE }, worker))
   return out
+}
+
+/** A GPX file larger than this is not a tracklog of one trip */
+const MAX_TRACK_BYTES = 50 * 1024 * 1024
+
+/**
+ * The text of GPX files picked in the Load Tracklog dialog (only those paths: the dialog is the
+ * user's choice, like an opened folder). The page parses them.
+ */
+export async function readTracks(paths: string[]): Promise<{ files: TrackFile[]; skipped: string[] }> {
+  const files: TrackFile[] = []
+  const skipped: string[] = []
+  for (const p of paths) {
+    try {
+      const { size } = await fs.stat(p)
+      if (size > MAX_TRACK_BYTES) throw new Error('too large')
+      files.push({ name: path.basename(p), text: await fs.readFile(p, 'utf8') })
+    } catch {
+      skipped.push(path.basename(p))
+    }
+  }
+  return { files, skipped }
 }

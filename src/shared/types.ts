@@ -60,6 +60,16 @@ export interface GeoPhoto {
   exif?: GeoLocation
   /** DateTimeOriginal, ISO 8601 */
   takenAt?: string
+  /** DateTimeOriginal as the camera's clock showed it, "YYYY-MM-DDTHH:mm:ss" with no time zone */
+  wallTime?: string
+  /** The camera's time zone (OffsetTimeOriginal) in minutes east of UTC, when it wrote one */
+  tzOffset?: number
+}
+
+/** A GPX file read for the Map view */
+export interface TrackFile {
+  name: string
+  text: string
 }
 
 /** A result of the Map view's place search */
@@ -174,6 +184,8 @@ export interface DarkroomApi {
   locatePhotos(path: string, subfolders: boolean): Promise<GeoPhoto[]>
   /** Saves locations in the photos' sidecars (the photo files never change) */
   setLocations(changes: LocationChange[]): Promise<void>
+  /** Picks GPX files in a dialog and returns their text; null when cancelled */
+  openTracks(): Promise<{ files: TrackFile[]; skipped: string[] } | null>
   /** Places that match a search text (OpenStreetMap Nominatim or the search URL set), best first */
   searchPlaces(query: string): Promise<Place[]>
   /** The map tile server and place search service in use */
