@@ -635,7 +635,8 @@ button.stock.selected {
 .edit-section-head button.small:hover {
   color: var(--text);
 }
-.edit-section-head button.concealed {
+.edit-section-head button.concealed,
+.effect-head button.concealed {
   visibility: hidden;
 }
 /* Sliders: grey track, white fill from --lo to --hi (0–1 fractions), filled white knob */
@@ -1286,6 +1287,9 @@ input[type='range']:focus-visible::-webkit-slider-thumb {
 }
 .effect-group {
   padding: 4px 0 8px;
+}
+.effect-head {
+  justify-content: space-between;
 }
 
 /* Sub-groups inside an edit section (Curve, Color Mixer, Color Grading) */

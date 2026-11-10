@@ -907,9 +907,23 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
                     ...params,
                     effects: { ...params.effects, [kind]: { ...params.effects[kind], [key]: v } }
                   })
+                  const title = kind === 'grain' ? 'Grain' : 'Vignette'
+                  const isDefault = rows.every(([key]) => fx[key] === def[key])
                   return (
                     <div className="effect-group" key={kind}>
-                      <div className="wheel-head">{kind === 'grain' ? 'Grain' : 'Vignette'}</div>
+                      <div className="wheel-head effect-head">
+                        {title}
+                        {/* Always rendered so the head keeps its height; hidden when the group is default */}
+                        <button
+                          className={isDefault ? 'link small concealed' : 'link small'}
+                          onClick={() => commit({ ...params, effects: { ...params.effects, [kind]: defaultEffects()[kind] } }, `Reset ${title}`)}
+                          disabled={isDefault}
+                          tabIndex={isDefault ? -1 : undefined}
+                          aria-hidden={isDefault}
+                        >
+                          Reset
+                        </button>
+                      </div>
                       {rows.map(([key, name, min, max]) => (
                         <Slider
                           key={key}
