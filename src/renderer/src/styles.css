@@ -2428,3 +2428,185 @@ button.chip.more:hover {
   gap: 6px;
   margin-top: 4px;
 }
+
+/* Map view: saved locations */
+.map-controls button.map-saved {
+  background: var(--panel);
+  border: 1px solid #3a3a3a;
+  border-radius: 8px;
+}
+.map-controls button.map-saved.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.tracklog-head .link {
+  color: var(--accent);
+  font-weight: 600;
+}
+.saved-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.saved-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  text-align: left;
+}
+.saved-row.active {
+  background: #1c2a3d;
+  border-color: #2b4a70;
+}
+.saved-ring {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 2px dashed var(--accent);
+}
+.saved-ring.private {
+  border-color: #9a9a9a;
+}
+.saved-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.saved-private {
+  display: grid;
+  color: var(--muted);
+}
+.saved-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.saved-input {
+  padding: 5px 8px;
+  background: var(--bg);
+  border: 1px solid #3a3a3a;
+  border-radius: 6px;
+  color: var(--text);
+  font: inherit;
+}
+.saved-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.saved-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.saved-check input {
+  margin-top: 2px;
+}
+.saved-actions {
+  display: flex;
+  gap: 8px;
+}
+.saved-actions .saved-delete {
+  margin-left: auto;
+  color: var(--danger);
+}
+.leaflet-tooltip.map-loc-label {
+  padding: 1px 8px;
+  border: none;
+  border-radius: 10px;
+  background: rgba(20, 20, 20, 0.85);
+  color: #cfe2ff;
+  font: inherit;
+  font-size: 11px;
+  box-shadow: none;
+}
+.leaflet-tooltip.map-loc-label.active {
+  background: #1c2a3d;
+  color: #fff;
+}
+.leaflet-tooltip.map-loc-label::before {
+  display: none;
+}
+.leaflet-marker-icon.map-loc-handle {
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 4px rgba(79, 156, 255, 0.3);
+  cursor: grab;
+}
+
+/* Viewer info panel: Location */
+.photo-loc {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.photo-loc-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.photo-loc-head h3 {
+  flex: 1;
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.photo-loc-source {
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: #2a2a2a;
+  border: 1px solid #3a3a3a;
+  color: #c4c4c4;
+  font-size: 11px;
+}
+.photo-loc-map {
+  position: relative;
+  z-index: 0;
+  height: 150px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  overflow: hidden;
+  background: #1a1c1f;
+  pointer-events: none;
+}
+.photo-loc-credit {
+  margin-top: -6px;
+  color: #6f6f6f;
+  font-size: 10px;
+  text-align: right;
+}
+.photo-loc-coords {
+  font-variant-numeric: tabular-nums;
+}
+.photo-loc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.photo-loc-actions .photo-loc-remove {
+  color: #ff8a8a;
+}
+.photo-loc-link {
+  align-self: flex-start;
+  padding: 0;
+  color: var(--accent);
+}
+.photo-loc-undo {
+  color: var(--muted);
+}
+.photo-loc-undo button.link {
+  padding: 0;
+  color: var(--accent);
+  font-weight: 600;
+}

@@ -50,6 +50,8 @@ export default function App(): React.JSX.Element {
   const [view, setView] = useState<View>(savedView)
   // Count for the toolbar in the Map view: photos with a location, of all photos it shows
   const [mapCount, setMapCount] = useState<{ located: number; total: number } | null>(null)
+  // A photo the Map view should show when it opens (Show on Map in the viewer)
+  const [mapFocus, setMapFocus] = useState<{ path: string } | null>(null)
   const [editing, setEditing] = useState(false)
   const [thumbSize, setThumbSize] = useState(DEFAULT_THUMB)
   const [error, setError] = useState<string | null>(null)
@@ -293,6 +295,7 @@ export default function App(): React.JSX.Element {
           listing={listing}
           size={thumbSize}
           onCount={setMapCount}
+          focus={mapFocus}
           onNotice={(text, undo) =>
             setNotice({
               text,
@@ -357,6 +360,11 @@ export default function App(): React.JSX.Element {
           index={openIndex}
           onIndex={setOpenIndex}
           onClose={() => setOpenIndex(null)}
+          onShowOnMap={(f) => {
+            setOpenIndex(null)
+            setView('map')
+            setMapFocus({ path: f.path })
+          }}
           onEdit={openEditor}
         />
       ))}

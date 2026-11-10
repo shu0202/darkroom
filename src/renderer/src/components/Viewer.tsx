@@ -3,6 +3,7 @@ import type { MediaEntry, PhotoMeta } from '../../../shared/types'
 import { formatBytes, formatShutter, previewUrl, thumbUrl } from '../lib/format'
 import { usePanZoom } from '../lib/zoom'
 import ExportDialog from './ExportDialog'
+import PhotoLocation from './PhotoLocation'
 
 interface Props {
   files: MediaEntry[]
@@ -10,9 +11,11 @@ interface Props {
   onIndex(index: number): void
   onClose(): void
   onEdit(): void
+  /** Switches to the Map view at this photo */
+  onShowOnMap?(file: MediaEntry): void
 }
 
-export default function Viewer({ files, index, onIndex, onClose, onEdit }: Props): React.JSX.Element {
+export default function Viewer({ files, index, onIndex, onClose, onEdit, onShowOnMap }: Props): React.JSX.Element {
   const file = files[index]
   const [loaded, setLoaded] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -154,6 +157,7 @@ export default function Viewer({ files, index, onIndex, onClose, onEdit }: Props
               </div>
             ))}
         </dl>
+        <PhotoLocation file={file} onShowOnMap={onShowOnMap} />
         <div className="nav">
           <button disabled={index === 0} onClick={() => onIndex(index - 1)}>
             ← Previous

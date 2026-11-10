@@ -4,11 +4,13 @@ import 'leaflet.markercluster'
 import 'leaflet/dist/leaflet.css'
 import 'leaflet.markercluster/dist/MarkerCluster.css'
 import type { GeoLocation } from '../../../shared/edits'
-import type { FolderListing, GeoPhoto, MapServicesInfo, MediaEntry, Place as SearchPlace } from '../../../shared/types'
+import { MAX_RADIUS_M, MIN_RADIUS_M, metres } from '../../../shared/geo'
+import type { FolderListing, GeoPhoto, MapServicesInfo, MediaEntry, Place as SearchPlace, SavedLocation } from '../../../shared/types'
 import { MIME, readFileDrag, startFileDrag } from '../lib/drag'
 import { thumbUrl } from '../lib/format'
 import { guessOffset, matchPhotos, parseGpx, type Track } from '../lib/gpx'
 import MapServicesDialog from './MapServicesDialog'
+import SavedLocationsPanel, { formatRadius } from './SavedLocationsPanel'
 import TracklogPanel, { type MatchSummary } from './TracklogPanel'
 
 const SUBFOLDERS_KEY = 'darkroom.map.subfolders'
@@ -21,7 +23,10 @@ const TRACK_COLOR = '#f0a640'
 /** How long the full map data credit shows when the map opens */
 const CREDIT_MS = 5000
 
-type Tab = 'view' | 'all' | 'none'
+/** 'loc' = the photos inside the selected saved location */
+type Tab = 'view' | 'all' | 'none' | 'loc'
+
+const SAVE_DELAY_MS = 300
 
 /** A photo that has a location */
 type Located = GeoPhoto & { lat: number; lon: number }
@@ -54,6 +59,8 @@ interface Props {
   onOpenFile(files: MediaEntry[], index: number): void
   /** Shows a notice with Undo in the app */
   onNotice(text: string, undo: () => void): void
+  /** A photo to show when the photos are read (a new object each time it is asked) */
+  focus?: { path: string } | null
 }
 
 function readSubfolders(): boolean {
@@ -103,7 +110,7 @@ function clusterIcon(cluster: L.MarkerCluster): L.DivIcon {
  * The Map view: the photos of the open folder as pins on an OpenStreetMap map, grouped into
  * clusters, and a filmstrip of the photos in the visible area (or all, or those without a location).
  */
-export default function MapView({ listing, size, onCount, onOpenFile, onNotice }: Props): React.JSX.Element {
+export default function MapView({ listing, size, onCount, onOpenFile, onNotice, focus }: Props): React.JSX.Element {
   const [subfolders, setSubfolders] = useState(readSubfolders)
   const [photos, setPhotos] = useState<GeoPhoto[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -128,6 +135,10 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice }
   const [offset, setOffset] = useState<number | null>(null)
   const [maxGapMin, setMaxGapMin] = useState(5)
   const [replace, setReplace] = useState(false)
+  // Saved locations (named circles)
+  const [savedOpen, setSavedOpen] = useState(false)
+  const [locations, setLocations] = useState<SavedLocation[]>([])
+  const [activeLoc, setActiveLoc] = useState<string | null>(null)
 
   const box = useRef<HTMLDivElement>(null)
   const mapRef = useRef<L.Map | null>(null)
@@ -140,6 +151,8 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice }
   const placeRef = useRef<L.Marker | null>(null)
   const trackLayerRef = useRef<L.LayerGroup | null>(null)
   const previewLayerRef = useRef<L.LayerGroup | null>(null)
+  const locLayerRef = useRef<L.LayerGroup | null>(null)
+  const saveTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
 
   // Reads the locations; again when the folder or the subfolder setting changes
   useEffect(() => {
@@ -201,8 +214,9 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice }
       const photo = ((e as L.LeafletMouseEvent & { layer: L.Marker }).layer.options as { photo: Located }).photo
       setPopup({ photos: [photo], at: L.latLng(photo.lat, photo.lon) })
     })
+    // Saved locations and tracks under the pins; the Auto-tag preview over them
+    locLayerRef.current = L.layerGroup().addTo(map)
     map.addLayer(layer)
-    // Tracks under the pins; the Auto-tag preview over them
     trackLayerRef.current = L.layerGroup().addTo(map)
     previewLayerRef.current = L.layerGroup().addTo(map)
 
@@ -349,7 +363,12 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice }
     [located, bounds]
   )
   const unlocated = useMemo(() => (photos ?? []).filter((p) => !isLocated(p)), [photos])
-  const strip: GeoPhoto[] = tab === 'view' ? inView : tab === 'all' ? (photos ?? []) : unlocated
+  // Photos inside each saved location, and inside the selected one
+  const inside = (l: SavedLocation, p: Located): boolean => metres(l, p) <= l.radius
+  const counts = useMemo(() => new Map(locations.map((l) => [l.id, located.filter((p) => inside(l, p)).length])), [locations, located])
+  const current = locations.find((l) => l.id === activeLoc) ?? null
+  const inLoc = useMemo(() => (current ? located.filter((p) => inside(current, p)) : []), [current, located])
+  const strip: GeoPhoto[] = tab === 'view' ? inView : tab === 'all' ? (photos ?? []) : tab === 'loc' ? inLoc : unlocated
   const selectedPhotos = useMemo(() => (photos ?? []).filter((p) => selected.has(p.file.path)), [photos, selected])
 
   const fitAll = (): void => {
@@ -544,6 +563,138 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice }
       }).addTo(group)
   }, [taggable, trackOpen])
 
+  // --- Saved locations ---
+
+  useEffect(() => {
+    let live = true
+    void window.api.listLocations().then((list) => live && setLocations(list))
+    return () => {
+      live = false
+    }
+  }, [])
+
+  // A saved location shows its photos in the filmstrip; without one that tab goes away
+  useEffect(() => {
+    if (activeLoc) setTab('loc')
+    else setTab((t) => (t === 'loc' ? 'view' : t))
+  }, [activeLoc])
+
+  const fitLocation = (l: SavedLocation): void =>
+    void mapRef.current?.fitBounds(L.latLng(l.lat, l.lon).toBounds(l.radius * 2.4), { maxZoom: PHOTO_ZOOM })
+
+  /** Shows a change at once and saves it shortly after (a slider sends many changes) */
+  const changeLocation = (loc: SavedLocation): void => {
+    setLocations((list) => list.map((l) => (l.id === loc.id ? loc : l)))
+    const timers = saveTimers.current
+    clearTimeout(timers.get(loc.id))
+    timers.set(
+      loc.id,
+      setTimeout(() => {
+        timers.delete(loc.id)
+        window.api.saveLocation(loc).catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
+      }, SAVE_DELAY_MS)
+    )
+  }
+  const changeLocationRef = useRef(changeLocation)
+  changeLocationRef.current = changeLocation
+
+  const newLocation = async (): Promise<void> => {
+    const map = mapRef.current
+    if (!map) return
+    const c = map.getCenter()
+    const b = map.getBounds()
+    // A third of the distance from the centre to the side of the map
+    const r = metres({ lat: c.lat, lon: c.lng }, { lat: c.lat, lon: b.getEast() }) / 3
+    const loc: SavedLocation = {
+      id: crypto.randomUUID(),
+      name: 'New Location',
+      lat: c.lat,
+      lon: c.lng,
+      radius: Math.round(Math.min(MAX_RADIUS_M / 4, Math.max(MIN_RADIUS_M * 2.5, r))),
+      private: false
+    }
+    try {
+      setLocations(await window.api.saveLocation(loc))
+      setActiveLoc(loc.id)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  const deleteLocation = async (loc: SavedLocation): Promise<void> => {
+    clearTimeout(saveTimers.current.get(loc.id))
+    try {
+      setLocations(await window.api.deleteLocation(loc.id))
+      if (activeLoc === loc.id) setActiveLoc(null)
+      onNotice(`Deleted “${loc.name}”`, () => void window.api.saveLocation(loc).then(setLocations))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  const openPanel = (which: 'track' | 'saved'): void => {
+    setTrackOpen((o) => which === 'track' && !o)
+    setSavedOpen((o) => which === 'saved' && !o)
+  }
+
+  // The circles: dashed blue, private ones grey; the selected one solid, with a dot to drag it
+  useEffect(() => {
+    const group = locLayerRef.current
+    if (!group) return
+    group.clearLayers()
+    for (const l of locations) {
+      const on = l.id === activeLoc
+      const color = l.private ? '#9a9a9a' : '#4f9cff'
+      const circle = L.circle([l.lat, l.lon], {
+        radius: l.radius,
+        color,
+        weight: on ? 2.5 : 1.5,
+        dashArray: on ? undefined : '6 6',
+        fillColor: color,
+        fillOpacity: on ? 0.12 : 0.06
+      }).addTo(group)
+      circle.on('click', (e) => {
+        L.DomEvent.stopPropagation(e)
+        setActiveLoc(l.id)
+        setSavedOpen(true)
+        setTrackOpen(false)
+      })
+      circle.bindTooltip(`${l.name} · ${formatRadius(l.radius)}${l.private ? ' · private' : ''}`, {
+        permanent: true,
+        direction: 'top',
+        className: on ? 'map-loc-label active' : 'map-loc-label',
+        offset: [0, -4]
+      })
+      if (on) {
+        const dot = document.createElement('span')
+        const handle = L.marker([l.lat, l.lon], {
+          icon: L.divIcon({ html: dot, className: 'map-loc-handle', iconSize: [14, 14] }),
+          draggable: true,
+          keyboard: false,
+          title: 'Drag to move'
+        }).addTo(group)
+        handle.on('drag', () => circle.setLatLng(handle.getLatLng()))
+        handle.on('dragend', () => {
+          const { lat, lng } = handle.getLatLng()
+          changeLocationRef.current({ ...l, lat, lon: lng })
+        })
+      }
+    }
+  }, [locations, activeLoc])
+
+  // Show on Map from the viewer: once the photos are read, the map goes to that photo
+  const focusDone = useRef<object | null>(null)
+  useEffect(() => {
+    if (!focus || !photos || focusDone.current === focus || !mapRef.current) return
+    focusDone.current = focus
+    fitPending.current = false
+    const p = photos.find((x) => x.file.path === focus.path)
+    if (!p) return
+    setSelected(new Set([p.file.path]))
+    setTab('all')
+    showOnMap(p)
+  }, [focus, photos])
+
   const showOnMap = (p: GeoPhoto): void => {
     if (!isLocated(p) || !mapRef.current) return
     const map = mapRef.current
@@ -605,11 +756,23 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice }
             </svg>
           </button>
           <button
+            className={savedOpen ? 'icon map-saved active' : 'icon map-saved'}
+            aria-label="Saved Locations"
+            aria-pressed={savedOpen}
+            title="Saved Locations"
+            onClick={() => openPanel('saved')}
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <circle cx="8" cy="8" r="6" strokeDasharray="2.5 2" />
+              <circle cx="8" cy="8" r="1.6" fill="currentColor" />
+            </svg>
+          </button>
+          <button
             className={trackOpen ? 'icon map-track active' : 'icon map-track'}
             aria-label="Tracklog"
             aria-pressed={trackOpen}
             title="Tracklog (GPX)"
-            onClick={() => setTrackOpen((o) => !o)}
+            onClick={() => openPanel('track')}
           >
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
               <path d="M2 13 C 5 9, 6 11, 8 7 S 12 3, 14 3" />
@@ -630,6 +793,27 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice }
             </svg>
           </button>
         </div>
+
+        {savedOpen && (
+          <SavedLocationsPanel
+            locations={locations}
+            counts={counts}
+            active={activeLoc}
+            onSelect={(id) => {
+              setActiveLoc(id)
+              const l = locations.find((x) => x.id === id)
+              if (l) fitLocation(l)
+            }}
+            onNew={() => void newLocation()}
+            onChange={changeLocation}
+            onMoveHere={(l) => {
+              const c = mapRef.current?.getCenter()
+              if (c) changeLocation({ ...l, lat: c.lat, lon: c.lng })
+            }}
+            onDelete={(l) => void deleteLocation(l)}
+            onClose={() => setSavedOpen(false)}
+          />
+        )}
 
         {trackOpen && (
           <TracklogPanel
@@ -726,6 +910,11 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice }
       <section className="filmstrip" aria-label="Filmstrip">
         <div className="filmstrip-head">
           <div className="filmstrip-tabs" role="tablist">
+            {current && (
+              <button role="tab" aria-selected={tab === 'loc'} onClick={() => setTab('loc')} title={`Photos inside ${current.name}`}>
+                {current.name} · {inLoc.length}
+              </button>
+            )}
             <button role="tab" aria-selected={tab === 'view'} onClick={() => setTab('view')}>
               In view · {inView.length}
             </button>
@@ -767,7 +956,7 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice }
           ))}
           {photos !== null && !strip.length && (
             <span className="muted filmstrip-empty">
-              {tab === 'view' ? 'No photos in this part of the map.' : 'None.'}
+              {tab === 'view' ? 'No photos in this part of the map.' : tab === 'loc' ? 'No photos inside this location.' : 'None.'}
             </span>
           )}
         </div>

@@ -66,6 +66,27 @@ export interface GeoPhoto {
   tzOffset?: number
 }
 
+/** A photo's location for the Viewer */
+export interface PhotoGeo {
+  location: GeoLocation | null
+  /** 'exif' = the photo's own GPS; 'manual' = set in the Map view (sidecar); null = none */
+  source: 'exif' | 'manual' | null
+  /** The photo's own GPS, also when a sidecar location replaces or hides it */
+  exif: GeoLocation | null
+}
+
+/** A named circle on the Map view */
+export interface SavedLocation {
+  id: string
+  name: string
+  lat: number
+  lon: number
+  /** Metres */
+  radius: number
+  /** Photos taken inside never get GPS data in exports */
+  private: boolean
+}
+
 /** A GPX file read for the Map view */
 export interface TrackFile {
   name: string
@@ -155,8 +176,10 @@ export interface ExportOptions {
   longEdge: number | null
   /** Folder to write to, or null for an "Exports" folder next to the photo */
   folder: string | null
-  /** Copy the camera data (EXIF: camera, lens, date, exposure; never the location) */
+  /** Copy the camera data (EXIF: camera, lens, date, exposure) */
   metadata: boolean
+  /** Write the photo's location (GPS), unless it is inside a private saved location. Not for PDF. */
+  location: boolean
   /** A fixed canvas: the whole photo is centred on it, the space around it is white. Replaces longEdge. */
   template: ExportTemplate
 }
@@ -184,6 +207,13 @@ export interface DarkroomApi {
   locatePhotos(path: string, subfolders: boolean): Promise<GeoPhoto[]>
   /** Saves locations in the photos' sidecars (the photo files never change) */
   setLocations(changes: LocationChange[]): Promise<void>
+  /** A photo's location and where it comes from */
+  photoGeo(path: string): Promise<PhotoGeo>
+  /** The saved locations of the Map view */
+  listLocations(): Promise<SavedLocation[]>
+  /** Adds a saved location, or replaces the one with the same id; returns the new list */
+  saveLocation(location: SavedLocation): Promise<SavedLocation[]>
+  deleteLocation(id: string): Promise<SavedLocation[]>
   /** Picks GPX files in a dialog and returns their text; null when cancelled */
   openTracks(): Promise<{ files: TrackFile[]; skipped: string[] } | null>
   /** Places that match a search text (OpenStreetMap Nominatim or the search URL set), best first */

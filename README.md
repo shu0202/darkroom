@@ -46,6 +46,11 @@ GPS logger and gives photos the place where the track was at their capture time.
 to the time zone the camera's clock was set to (the app guesses it first), check the orange rings on
 the map, then click **Auto-tag**.
 
+**Saved Locations** (the dotted-circle button) keeps named circles, such as home or a city, with
+the number of photos inside; click one to see its photos. Mark a location **Private** and photos taken
+inside it never get GPS data in exports. Exports include a location only when **Include location (GPS)**
+is checked in the export dialog; it is off every time the app starts.
+
 The search bar at the top of the map (⌘F) finds places with OpenStreetMap's Nominatim service: press
 Enter to search. The search text is sent to Nominatim.
 

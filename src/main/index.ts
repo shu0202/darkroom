@@ -7,8 +7,9 @@ import { kindOfFile } from './formats'
 import { getEditedFull, getEditedThumb } from './edited'
 import { allowExportFolder, exportPhoto, wasExported } from './export'
 import { getFullSource, getMeta, getPreview, getProxy, getThumb } from './images'
-import { locatePhotos, readTracks, setLocations } from './geo'
+import { locatePhotos, photoGeo, readTracks, setLocations } from './geo'
 import { searchPlaces } from './places'
+import { deleteLocation, listLocations, saveLocation } from './locations'
 import { mapServicesInfo, setMapServices } from './mapServices'
 import { allLabels, setLabels } from './labels'
 import { listFolder } from './library'
@@ -233,6 +234,10 @@ function registerIpc(): void {
   ipcMain.handle('geo:locate', (_e, dir: unknown, subfolders: unknown) => locatePhotos(dir, subfolders))
   ipcMain.handle('geo:set', (_e, changes: unknown) => setLocations(changes))
   ipcMain.handle('geo:search', (_e, query: unknown) => searchPlaces(query))
+  ipcMain.handle('geo:photo', (_e, file: unknown) => photoGeo(file))
+  ipcMain.handle('locations:list', () => listLocations())
+  ipcMain.handle('locations:save', (_e, location: unknown) => saveLocation(location))
+  ipcMain.handle('locations:delete', (_e, id: unknown) => deleteLocation(id))
   ipcMain.handle('geo:openTracks', async () => {
     const opts: Electron.OpenDialogOptions = {
       title: 'Load Tracklog',

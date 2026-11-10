@@ -2,10 +2,12 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { app } from 'electron'
 import { parse as parseExif } from 'exifr'
-import type { GeoPhoto, MediaEntry, TrackFile } from '../shared/types'
+import type { GeoPhoto, MediaEntry, PhotoGeo, TrackFile } from '../shared/types'
 import { assertAllowed } from './access'
 import { listFolder } from './library'
-import { setLocation } from './sidecar'
+import { readRawMeta, type RawMeta } from './rawMeta'
+import { readSidecar, setLocation, sidecarPath } from './sidecar'
+import type { GeoLocation } from '../shared/edits'
 
 // GPS locations for the Map view. Reading EXIF is fast, but a folder of thousands of RAW files
 // still takes seconds, so each result is kept in `gps-index.json` in the user-data folder, keyed by
@@ -23,8 +25,8 @@ interface IndexEntry {
   tzOffset?: number
 }
 
-// 2: wallTime and tzOffset, for matching photos to GPX tracklogs
-const INDEX_VERSION = 2
+// 2: wallTime and tzOffset, for matching photos to GPX tracklogs; 3: RAF and CR3 read too
+const INDEX_VERSION = 3
 const READ_AT_ONCE = 8
 const SAVE_DELAY_MS = 2000
 
@@ -111,9 +113,27 @@ async function readGps(file: string): Promise<Read> {
     if (tz !== undefined) out.tzOffset = tz
     return out
   } catch {
-    // A container exifr cannot read (for example some CR3 files): no location
-    return {}
+    // exifr cannot read Fujifilm RAF and Canon CR3; rawMeta.ts reads their EXIF where it is
+    return fromRaw(await readRawMeta(file).catch(() => null))
   }
+}
+
+function fromRaw(m: RawMeta | null): Read {
+  if (!m) return {}
+  const out: Read = {}
+  if (validCoord(m.lat, m.lon)) {
+    out.lat = m.lat
+    out.lon = m.lon
+  }
+  const d = m.dateTimeOriginal && /^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(m.dateTimeOriginal)
+  if (d) {
+    out.wallTime = `${d[1]}-${d[2]}-${d[3]}T${d[4]}:${d[5]}:${d[6]}`
+    // Read as this computer's local time, like exifr does for other files
+    out.takenAt = new Date(+d[1], +d[2] - 1, +d[3], +d[4], +d[5], +d[6]).toISOString()
+  }
+  const tz = parseOffset(m.offsetTimeOriginal)
+  if (tz !== undefined) out.tzOffset = tz
+  return out
 }
 
 async function locate(f: MediaEntry, idx: Map<string, IndexEntry>): Promise<GeoPhoto> {
@@ -192,4 +212,22 @@ export async function readTracks(paths: string[]): Promise<{ files: TrackFile[];
     }
   }
   return { files, skipped }
+}
+
+/** Where a photo was taken, as the Map view shows it: the sidecar's location, else EXIF GPS */
+export async function photoLocation(file: string): Promise<GeoLocation | null> {
+  const side = await readSidecar(sidecarPath(file)).catch(() => null)
+  if (side && side.location !== undefined) return side.location
+  const r = await readGps(file)
+  return r.lat !== undefined && r.lon !== undefined ? { lat: r.lat, lon: r.lon } : null
+}
+
+/** A photo's location for the Viewer: where it shows, and where that comes from */
+export async function photoGeo(raw: unknown): Promise<PhotoGeo> {
+  const file = assertAllowed(raw)
+  const side = await readSidecar(sidecarPath(file)).catch(() => null)
+  const r = await readGps(file)
+  const exif = r.lat !== undefined && r.lon !== undefined ? { lat: r.lat, lon: r.lon } : null
+  if (side && side.location !== undefined) return { location: side.location, source: side.location ? 'manual' : null, exif }
+  return { location: exif, source: exif ? 'exif' : null, exif }
 }

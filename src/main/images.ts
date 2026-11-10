@@ -3,6 +3,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { app } from 'electron'
 import { orientation as readOrientation, parse as parseExif } from 'exifr'
+import { readRawMeta } from './rawMeta'
 import sharp, { type Sharp } from 'sharp'
 import type { MediaKind, PhotoMeta } from '../shared/types'
 
@@ -223,7 +224,10 @@ export async function getMeta(file: string, kind: MediaKind): Promise<PhotoMeta>
       meta.height = e.ExifImageHeight
     }
   } catch {
-    // Unsupported container (e.g. some CR3 files); metadata is optional
+    // exifr cannot read Fujifilm RAF and Canon CR3; at least their capture time comes from rawMeta.ts
+    const raw = await readRawMeta(file).catch(() => null)
+    const d = raw?.dateTimeOriginal && /^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(raw.dateTimeOriginal)
+    if (d) meta.takenAt = new Date(+d[1], +d[2] - 1, +d[3], +d[4], +d[5], +d[6]).toISOString()
   }
   if (kind !== 'raw') {
     try {

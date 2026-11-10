@@ -208,7 +208,7 @@ export function normalizeLocation(raw: unknown): GeoLocation | null | undefined 
   const { lat, lon } = raw as { lat?: unknown; lon?: unknown }
   if (typeof lat !== 'number' || typeof lon !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lon)) return undefined
   // The map can wrap around the world; keep longitudes in −180 … +180
-  const wrapped = ((((lon + 180) % 360) + 360) % 360) - 180
+  const wrapped = Math.abs(lon) <= 180 ? lon : ((((lon + 180) % 360) + 360) % 360) - 180
   return { lat: Math.max(-90, Math.min(90, lat)), lon: wrapped }
 }
 
