@@ -171,6 +171,14 @@ Estimate: 3–6 weeks.
   - [x] Sidecar group `negative`; **Negative** button in the editor bar shows the plain scan
   - Tested on RAW camera scans (Canon CR3: Kodak Gold 200 × 2 from one roll, Ilford HP5) and JPEG strip scans
   - Not done yet: Split (negative | positive) view, filmstrip of the roll in the editor, dashed analysis-area overlay
+- [ ] **Basic denoise** (classic, no AI): **Detail** section in the Edit panel with **Noise Reduction: Luminance** and **Color** sliders (0–100, default 0). The AI denoise stays in phase 6
+  - [ ] New `denoise` pass between `develop` and `tone`: linear light with white balance applied, before contrast, curves and the LUT stretch the noise; the tone pass's base layer gets the clean image; grain (in `output`) is added after it
+  - [ ] Split into luma and chroma: chroma gets strong smoothing with a large radius (guided filter, guided by luma); luma gets light smoothing (à-trous wavelet shrinkage, 4–5 levels, soft threshold per level)
+  - [ ] Variance stabilization (`sqrt` or Anscombe) before the filter and its inverse after it, so one strength works in shadows and highlights
+  - [ ] Multi-pass levels made just before the `denoise` pass, the same way as `baseLayer()` before `tone`; the passes run only when a slider is not 0
+  - [ ] Proxy vs export: the proxy downscale already averages away most noise, so scale the strength and radius by the proxy-to-full-size ratio; compare the editor and a full-size export side by side
+  - [ ] Sidecar group `detail`: `{ luminance, color }`, defaults 0 (output does not change for old edits, so no `RENDER_VERSION` increase)
+  - [ ] Tested on high-ISO RAW (CR3, RAF) and JPEG: no plastic look at medium values, no color bleed across edges, export time and GPU memory at full size
 - [ ] Masks: brush, linear gradient, radial gradient
 - [ ] Each mask has its own set of adjustments
 - [ ] Lightroom `.xmp` / `.lrtemplate` preset import (approximate mapping): after masks, so presets with Clarity, Texture, Dehaze and masks lose less
@@ -228,17 +236,21 @@ Tune the phase 3 and phase 4 tools against reference photos before new tools are
   - [ ] Auto-detect film base on scans whose mask the scanner already removed (for example a Fuji Superia strip scan)
   - [ ] Starting values for each film stock label
   - [ ] Check white balance, Color Grading, Color Mixer and Point Color ranges on converted negatives
+- [ ] **Basic denoise** (if necessary)
+  - [ ] Default strength per ISO (from EXIF), so a new photo starts close to correct; maybe per-camera noise profiles, like darktable's profiled denoise
+  - [ ] Wavelet thresholds and the chroma radius against high-ISO test photos from each camera: fine texture (hair, foliage) kept, no blotches in shadows
+  - [ ] Editor ↔ full-size export: the same amount of noise is visible at 1:1
+  - [ ] Add the denoise passes to the **Export cost** measurement above
 - [ ] **Masks**
   - [ ] A fully-on mask gives the same result as the same global adjustment
   - [ ] Brush and gradient feather scale with the long edge, so proxy and export look the same
 - [ ] **Lightroom preset import**: compare photos edited in both apps; adjust the scale per slider (exposure, Highlights / Shadows, HSL, grading)
 
-## Phase 6 — Denoise, AI masks and lens blur
+## Phase 6 — AI denoise, AI masks and lens blur
 
 Estimate: open-ended. All AI tools share one `onnxruntime` setup (model download, cache, GPU / CPU choice).
 
-- [ ] Basic denoise: non-local means or bilateral on the GPU
-- [ ] AI denoise: ONNX model (for example NAFNet) with `onnxruntime`
+- [ ] AI denoise: ONNX model (for example NAFNet) with `onnxruntime`; uses the phase 4 **Detail** section (a **Denoise (AI)** option next to the classic sliders). The classic denoise moved to phase 4
 - [ ] AI masks: subject and sky segmentation (for example SAM) with `onnxruntime`
 - [ ] **Lens blur** (background blur after the shot, like Lightroom Lens Blur). Estimate: 1–2 weeks.
   - [ ] Depth map: ONNX depth model (for example Depth Anything V2 Small), run once per photo and cached
@@ -267,7 +279,7 @@ Items that need something Darkroom cannot use today. Each has the way it could b
 | Native modules (`sharp`, LibRaw) must match the Electron version | Prefer N-API or WASM builds; rebuild after Electron upgrades |
 | GPU memory on large files (60 MP ≈ 480 MB in float16 RGBA) | Edit on a proxy; render full resolution only for export, in tiles if necessary |
 | Windows build | Build the Windows installer on a Windows computer, because `sharp` needs its Windows binaries |
-| Denoise and AI masks take the most time | Do them last |
+| AI denoise and AI masks take the most time | Do them last (classic denoise is in phase 4) |
 
 ---
 
@@ -276,7 +288,7 @@ Items that need something Darkroom cannot use today. Each has the way it could b
 Tools that Photoshop's Camera Raw (and Lightroom) has and that no phase above includes. Not scheduled; listed so they are not forgotten.
 
 - [ ] **Texture, Clarity, Dehaze** (Effects): local contrast at small, medium and haze scales. Can use the phase 4 edge-aware filter
-- [ ] **Detail: Sharpening** (amount, radius, detail, masking) and classic **Noise Reduction** (luminance, color) sliders; the AI denoise is in phase 6
+- [ ] **Detail: Sharpening** (amount, radius, detail, masking); goes in the **Detail** section that phase 4 adds for classic Noise Reduction. The AI denoise is in phase 6
 - [ ] **Optics: lens corrections**: distortion and vignetting from lens profiles (`.lcp`, which Adobe software installs, read in place like the DCP camera profiles), chromatic aberration removal, defringe
 - [ ] **Upright**: automatic level and vertical correction (Auto, Level, Vertical, Full, Guided), on top of the manual Vertical / Horizontal sliders
 - [ ] **Remove / Heal / Clone** (spot removal; content-aware fill) and **Red Eye**
