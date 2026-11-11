@@ -64,6 +64,20 @@ to the defaults. Each tile server gets its own folder in `TileCache/`. Tiles are
 server's cache headers say (at least 7 days when it sends none) and are then checked with a conditional
 request. Check the usage policy of a service before you use it; the map credit stays OpenStreetMap's.
 
+## Film negatives (Develop tool)
+
+Open a scan of a negative or slide in the editor and press **D** (or the film icon at the top of the tool rail).
+Check **Convert film scan**. Darkroom finds the clear film (orange mask) and the levels by itself; use the
+eyedropper to click the clear film between frames if the colours look wrong. **Ignore border** keeps
+the rebate and sprocket holes out of the levels. Pick a **Tone Profile**, then fine-tune **Color**.
+RAW camera scans give the best result. A folder label with a film stock (for example `Portra 400`) sets the
+starting film type and profile.
+
+**Roll sync**: set **Whole roll** on one good frame, then **Open roll sheet…** and **Sync**. Every frame of the
+folder gets the same film base and levels, so colours match from frame to frame. Click a frame in the sheet to
+keep its own base (frames from another roll are marked). The roll settings are saved in
+`darkroom-roll.json` in the folder, and in each frame's `.edit.json`.
+
 ## Camera profiles (DCP)
 
 For RAW files, the **Camera** menu in the editor's Profile section lists Adobe camera profiles

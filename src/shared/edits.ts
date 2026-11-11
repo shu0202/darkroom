@@ -1,3 +1,5 @@
+import { defaultNegative, normalizeNegative, type Negative } from './negative'
+
 /**
  * Non-destructive edit parameters. Saved as JSON next to the photo (`<photo>.edit.json`).
  * Groups match preset groups, so a preset can copy one group as a whole.
@@ -141,6 +143,8 @@ export interface Profile {
 }
 
 export interface EditParams {
+  /** Film negative conversion: the first step, before everything else (src/shared/negative.ts) */
+  negative: Negative
   profile: Profile
   geometry: Geometry
   whiteBalance: {
@@ -252,6 +256,7 @@ export const defaultEffects = (): Effects => ({
 export const defaultProfile = (): Profile => ({ camera: 'color', lut: null, lutAmount: 100 })
 
 export const defaultParams = (): EditParams => ({
+  negative: defaultNegative(),
   profile: defaultProfile(),
   geometry: defaultGeometry(),
   whiteBalance: { temperature: 0, tint: 0 },
@@ -329,6 +334,7 @@ export function normalizeParams(raw: unknown): EditParams {
   const vig = obj(fx.vignette)
   const prof = obj(p.profile)
   return {
+    negative: normalizeNegative(p.negative),
     profile: {
       camera:
         (CAMERA_PROFILES as readonly unknown[]).includes(prof.camera) ||

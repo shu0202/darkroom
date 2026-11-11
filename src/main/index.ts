@@ -23,6 +23,7 @@ import { decodeRaw, encodeLinear, rawBusy, stopRaw } from './raw'
 import { registerRenderWorker } from './renderWorker'
 import { registerTileProtocol, TILE_SCHEME } from './tiles'
 import { loadEdit, saveEdit } from './sidecar'
+import { loadRoll, saveRoll } from './roll'
 import type { FolderListing } from '../shared/types'
 
 const MAX_RECENT = 10
@@ -254,6 +255,8 @@ function registerIpc(): void {
   ipcMain.handle('files:move', (_e, files: unknown, dest: unknown) => moveFiles(files, dest))
   ipcMain.handle('edits:load', (_e, file: unknown) => loadEdit(file))
   ipcMain.handle('edits:save', (_e, file: unknown, params: unknown) => saveEdit(file, params))
+  ipcMain.handle('roll:load', (_e, dir: unknown) => loadRoll(dir))
+  ipcMain.handle('roll:save', (_e, dir: unknown, roll: unknown) => saveRoll(dir, roll))
   ipcMain.handle('export:run', (e, file: unknown, options: unknown) =>
     exportPhoto(file, options, (progress) => {
       if (!e.sender.isDestroyed()) e.sender.send('export:progress', { path: file, progress })

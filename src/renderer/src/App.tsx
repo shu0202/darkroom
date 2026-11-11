@@ -42,6 +42,9 @@ function savedView(): View {
 const photos = (n: number): string => `${n} photo${n === 1 ? '' : 's'}`
 const nameOf = (dir: string): string => dir.split(/[\\/]/).filter(Boolean).at(-1) ?? dir
 
+/** The folder of a file path (either separator) */
+const dirOf = (p: string): string => p.slice(0, Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')))
+
 export default function App(): React.JSX.Element {
   const [listing, setListing] = useState<FolderListing | null>(null)
   const [openIndex, setOpenIndex] = useState<number | null>(null)
@@ -351,6 +354,8 @@ export default function App(): React.JSX.Element {
       {listing && openIndex !== null && shownFiles[openIndex] && (editing ? (
         <Editor
           file={shownFiles[openIndex]}
+          files={shownFiles}
+          labels={labelsOf(dirOf(shownFiles[openIndex].path))}
           onClose={() => setEditing(false)}
           onSaved={markEdited}
         />

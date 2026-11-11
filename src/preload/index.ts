@@ -22,6 +22,8 @@ const api: DarkroomApi = {
   moveFiles: (files, dest) => ipcRenderer.invoke('files:move', files, dest),
   loadEdit: (path) => ipcRenderer.invoke('edits:load', path),
   saveEdit: (path, params) => ipcRenderer.invoke('edits:save', path, params),
+  loadRoll: (dir) => ipcRenderer.invoke('roll:load', dir),
+  saveRoll: (dir, roll) => ipcRenderer.invoke('roll:save', dir, roll),
   exportPhoto: (path, options) => ipcRenderer.invoke('export:run', path, options),
   onExportProgress: (cb) => {
     const listener = (_e: IpcRendererEvent, p: ExportProgress): void => cb(p)

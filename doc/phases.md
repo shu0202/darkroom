@@ -158,17 +158,19 @@ Estimate: 3–6 weeks.
   - [x] Fast guided filter (He & Sun 2015), self-guided, on log2 luminance: computed on a fixed 512 px grid (`BASE_EDGE`) with box filters (radius 3 % of the long edge, edge threshold eps 0.4 in log2² units), then rebuilt at full size in the `tone` pass as a × log2(pixel) + b, so edges stay sharp (`baseLayer()` in `pipeline.ts`)
   - [x] The Highlights / Shadows curve changes the base only; the pixel gets the same change as one gain (detail kept, hues kept). Contrast, Brightness, Whites and Blacks stay global. The passes run only when Highlights or Shadows is not 0
   - [x] Tested: flat areas give exactly the old global result; no halo next to a dark tower against a bright sky (0.4 / 255); on a real photo the midtones keep 15–25 % more detail than the global curve (Shadows +100: almost the original detail); editor ↔ full-size export differ no more than without it; 120 fps while dragging; a 24 MP export takes as long as before
-- [ ] **Film negative conversion** (like Negative Lab Pro). Estimate: 1–2 weeks. Best on RAW camera scans (needs phase 3 linear data).
-  - [ ] Film type: color negative, B&W negative, slide (positive)
-  - [ ] Film base: click the clear film border (or auto-detect it) to sample the orange mask; divide it out per channel
-  - [ ] Inversion in linear light, per channel, then auto black / white points per channel (with clipping control)
-  - [ ] Ignore the frame border and sprocket holes when the app measures levels (crop or an analysis area)
-  - [ ] Tone profiles: neutral, lab-scanner styles (Frontier-like, Noritsu-like), linear for flat output
-  - [ ] Color controls after inversion: temperature / tint, and shadow / highlight color
-  - [ ] Roll sync: one film base and one set of levels for all frames of a roll (a folder), so colors match frame to frame
-  - [ ] Film stock label (`Portra 400`, `Vision3 500T`, …) picks a starting profile
-  - [ ] Runs as the first pass of the pipeline, before white balance and tone, so all other tools work on the positive image
-  - [ ] Sidecar group `negative` (type, base color, levels, profile); roll settings in a per-folder file
+- [x] **Film negative conversion** (like Negative Lab Pro): the **Develop** tool (**D**), first in the tool rail (`src/shared/negative.ts`, `NegativePanel.tsx`, `RollSheet.tsx`, `src/main/roll.ts`)
+  - [x] Film type: color negative, B&W negative, slide (positive)
+  - [x] Film base: eyedropper button (with a loupe, 9 × 9 px average, warns when the area is not even) or **Auto**: the most common colour among the brightest film pixels in the outer 12 % of the scan; plain light through holes (near the light level in every channel, about neutral) and black are left out
+  - [x] Inversion in log space per channel (density above the base), auto black / white points per channel (Black clip / White clip, 0–2 %), then back to linear light over a print-like scene range (1.2–2.2 log10); pixels thinner than the base (half-lit hole edges) do not count
+  - [x] **Ignore border** (0–25 % per side) leaves the rebate and sprocket holes out of the levels; a dashed-line overlay is not done
+  - [x] Tone profiles: Neutral, Frontier-like, Noritsu-like, Linear (per-channel curve in gamma 2.2 space + saturation); thumbnails drawn on the CPU from the scan
+  - [x] Color after inversion: Temperature / Tint (the White Balance values), Shadow color and Highlight color (cool ↔ warm crossover)
+  - [x] Roll sync: **This frame / Whole roll** in the panel; the roll sheet reads every frame of the folder, marks frames whose film base has another colour (> 5 %, brightness divided out), levels from the reference or the median of the synced frames, and **Sync** writes the settings into each frame's sidecar plus `darkroom-roll.json` in the folder
+  - [x] Film stock label picks the starting film type and profile (Tri-X / HP5 → B&W; Portra / Ektar → Frontier-like; CineStill / Vision3 → Neutral; other → Noritsu-like)
+  - [x] First pass of the pipeline (`negative`); when it converts, the develop pass skips the camera matrix, profile and base exposure, and a full-size RAW decode keeps the as-shot white balance
+  - [x] Sidecar group `negative`; **Negative** button in the editor bar shows the plain scan
+  - Tested on RAW camera scans (Canon CR3: Kodak Gold 200 × 2 from one roll, Ilford HP5) and JPEG strip scans
+  - Not done yet: Split (negative | positive) view, filmstrip of the roll in the editor, dashed analysis-area overlay
 - [ ] Masks: brush, linear gradient, radial gradient
 - [ ] Each mask has its own set of adjustments
 - [ ] Lightroom `.xmp` / `.lrtemplate` preset import (approximate mapping): after masks, so presets with Clarity, Texture, Dehaze and masks lose less
@@ -222,7 +224,8 @@ Tune the phase 3 and phase 4 tools against reference photos before new tools are
 - [ ] **Render cache**: increase `RENDER_VERSION` in `src/main/edited.ts` after each change that alters the output without a change to the edit values, or the cached thumbnails and viewer previews stay old
 - [ ] **Film negative conversion**
   - [ ] Tone profiles (neutral, Frontier-like, Noritsu-like, linear) against reference scans
-  - [ ] Auto black / white points: clipping default and analysis area (no frame border or sprocket holes)
+  - [ ] Auto black / white points: clipping default and analysis area (no frame border or sprocket holes). JPEG strip scans (whole strip, backdrop, edge print) need Ignore border at about 15 %
+  - [ ] Auto-detect film base on scans whose mask the scanner already removed (for example a Fuji Superia strip scan)
   - [ ] Starting values for each film stock label
   - [ ] Check white balance, Color Grading, Color Mixer and Point Color ranges on converted negatives
 - [ ] **Masks**

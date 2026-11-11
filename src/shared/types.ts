@@ -1,6 +1,7 @@
 import type { EditGroup, EditParams, GeoLocation } from './edits'
 import type { CameraProfileData } from './dcp'
 import type { Preset } from './presets'
+import type { RollSettings } from './negative'
 
 // 'native' = Chromium decodes it directly; 'tiff' and 'raw' go through the main process
 export type MediaKind = 'native' | 'tiff' | 'raw'
@@ -232,6 +233,10 @@ export interface DarkroomApi {
   loadEdit(path: string): Promise<EditParams | null>
   /** Saves the photo's sidecar edits; a location in the sidecar stays. Returns true when the photo has edits. */
   saveEdit(path: string, params: EditParams): Promise<boolean>
+  /** The roll settings of a folder (film base and levels shared by its frames), or null */
+  loadRoll(dir: string): Promise<RollSettings | null>
+  /** Saves a folder's roll settings; null removes them. Returns what was saved. */
+  saveRoll(dir: string, roll: RollSettings | null): Promise<RollSettings | null>
   /** Renders the photo with its saved edits and writes the file. Returns the path of the new file. */
   exportPhoto(path: string, options: ExportOptions): Promise<string>
   /** Progress of running exports. Returns an unsubscribe function. */

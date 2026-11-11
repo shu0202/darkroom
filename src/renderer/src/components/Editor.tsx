@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { CAMERA_PROFILES, dcpName, defaultEffects, defaultParams, MIX_RANGES, sameParams, type CameraProfile, type MixRange, type EditParams } from '../../../shared/edits'
 import { applyPreset, type Preset } from '../../../shared/presets'
 import type { MediaEntry } from '../../../shared/types'
@@ -11,6 +10,9 @@ import CropOverlay from './CropOverlay'
 import CurveEditor from './CurveEditor'
 import ExportDialog from './ExportDialog'
 import Slider from './Slider'
+import { Section, SubSection } from './Section'
+import NegativePanel from './NegativePanel'
+import RollSheet from './RollSheet'
 import HistoryPanel, { type Snapshot } from './HistoryPanel'
 import PresetPanel from './PresetPanel'
 import { fitAspect, flipGeometry, frameSize, outputToSource, rotateGeometry } from '../lib/gl/geometry'
@@ -24,11 +26,19 @@ import { loadCameraProfile, useCameraProfiles } from '../lib/cameraProfiles'
 import { usePresetThumbs } from '../lib/presetThumbs'
 import { isLinear, loadLinear, sourceSize, type EditSource } from '../lib/gl/source'
 import { usePanZoom } from '../lib/zoom'
+import { stockFor } from '../lib/stocks'
+import { cssOfScan } from '../lib/negative'
+import { apply as applyMatrix, rawColorMatrix } from '../../../shared/rawColor'
+import { isConverting, measureLevels, sampleArea, withRoll, type Negative, type RollSettings, type ScanImage } from '../../../shared/negative'
 
 const mod = navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl'
 
 interface Props {
   file: MediaEntry
+  /** The photos around this one (the folder): the frames of a roll */
+  files?: MediaEntry[]
+  /** Labels of the photo's folder (a film stock label picks the starting film type and profile) */
+  labels?: string[]
   onClose(): void
   onSaved(path: string, edited: boolean): void
 }
@@ -50,9 +60,20 @@ const ASPECTS: { label: string; value: number | null }[] = [
 ]
 
 /** Tools in the rail at the right edge, like Lightroom's tool strip */
-type Tool = 'edit' | 'crop' | 'presets' | 'history'
+type Tool = 'develop' | 'edit' | 'crop' | 'presets' | 'history'
 
 const TOOLS: { id: Tool; label: string; key: string; icon: React.ReactNode }[] = [
+  {
+    id: 'develop',
+    label: 'Develop',
+    key: 'D',
+    icon: (
+      <>
+        <rect x="3" y="5" width="18" height="14" rx="1.5" />
+        <path d="M3 8.5h18M3 15.5h18M6.5 5v3.5M10.5 5v3.5M14.5 5v3.5M18.5 5v3.5M6.5 15.5V19M10.5 15.5V19M14.5 15.5V19M18.5 15.5V19" />
+      </>
+    )
+  },
   {
     id: 'edit',
     label: 'Edit',
@@ -97,7 +118,7 @@ const EDIT_GROUPS = ['profile', 'whiteBalance', 'tone', 'light', 'curves', 'colo
 const isTyping = (el: Element | null): boolean =>
   el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement || (el instanceof HTMLInputElement && el.type !== 'range' && el.type !== 'checkbox')
 
-export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Element {
+export default function Editor({ file, files, labels, onClose, onSaved }: Props): React.JSX.Element {
   const holderRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const pipelineRef = useRef<EditPipeline | null>(null)
@@ -117,6 +138,16 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
   const [sliderDrag, setSliderDrag] = useState<'mixer' | 'point' | null>(null)
   const [pointIndex, setPointIndex] = useState(0)
   const [tool, setTool] = useState<Tool>('edit')
+  // Develop tool: the scan at a small size (film base and levels are measured on it), the film base
+  // eyedropper, the plain-scan view, the folder's roll settings and the roll sheet
+  const [scan, setScan] = useState<ScanImage | null>(null)
+  const [basePicking, setBasePicking] = useState(false)
+  const [pickNote, setPickNote] = useState<string | null>(null)
+  const [loupe, setLoupe] = useState<{ x: number; y: number; color: [number, number, number]; even: boolean } | null>(null)
+  const [showScan, setShowScan] = useState(false)
+  const [roll, setRoll] = useState<RollSettings | null>(null)
+  const [sheetOpen, setSheetOpen] = useState(false)
+  const loupeRef = useRef<HTMLCanvasElement>(null)
   const cropping = tool === 'crop'
   const [exporting, setExporting] = useState(false)
   // The preset under the pointer in the Presets panel: the photo shows it until the pointer leaves
@@ -142,6 +173,8 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
   const edits = useEdits(file.path, (edited) => onSaved(file.path, edited))
   const { params, set, commit, undo, redo, flush } = edits
   const src = proxyUrl(file)
+  const dir = file.path.slice(0, Math.max(file.path.lastIndexOf('/'), file.path.lastIndexOf('\\')))
+  const stock = stockFor(labels)
   const rawSrc = file.kind === 'raw' ? rawUrl(file) : null
   const zoom = usePanZoom(holderRef, canvasRef, file.path)
 
@@ -249,6 +282,9 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
     }
   }, [])
 
+  // The plain scan shows while the film base is picked, and while the Negative button is on
+  const scanView = isConverting(params.negative) && (basePicking || showScan)
+
   // Coalesce renders to one per frame
   const frame = useRef<number | null>(null)
   useEffect(() => {
@@ -259,7 +295,9 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
       ? { ...defaultParams(), geometry: params.geometry }
       : hoverPreset && tool === 'presets'
         ? applyPreset(params, hoverPreset)
-        : params
+        : scanView
+          ? { ...params, negative: { ...params.negative, type: 'none' as const } }
+          : params
     frame.current = requestAnimationFrame(() => {
       frame.current = null
       pipelineRef.current?.render(shown, { fullFrame: cropping, preview: compare ? null : preview })
@@ -273,8 +311,43 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
       if (h && shown === params) setHistogram(h)
     }, HISTOGRAM_DELAY_MS)
     return () => clearTimeout(t)
-  }, [params, compare, ready, cropping, preview, hoverPreset, tool, sourceImg, lutReady])
+  }, [params, compare, ready, cropping, preview, hoverPreset, tool, sourceImg, lutReady, scanView])
 
+  // The scan at a small size, for the Develop tool; RAW files wait for the full decode (the
+  // embedded JPEG is already a rendered picture, not the scan's light)
+  useEffect(() => {
+    setScan(null)
+    if (!ready || !sourceImg || rawState === 'loading' || (rawSrc && !isLinear(sourceImg) && rawState !== 'error')) return
+    setScan(pipelineRef.current?.analysisImage(512) ?? null)
+  }, [ready, sourceImg, rawState, rawSrc])
+
+  // The folder's roll settings
+  useEffect(() => {
+    let alive = true
+    setRoll(null)
+    void window.api.loadRoll(dir).then((r) => alive && setRoll(r), () => undefined)
+    return () => {
+      alive = false
+    }
+  }, [dir])
+
+  const saveRoll = useCallback(
+    (n: Negative): void => {
+      if (n.type === 'none' || !n.levels) return
+      const next: RollSettings = {
+        type: n.type,
+        base: n.base,
+        levels: n.levels,
+        blackClip: n.blackClip,
+        whiteClip: n.whiteClip,
+        border: n.border,
+        reference: file.name,
+        levelsFrom: 'reference'
+      }
+      void window.api.saveRoll(dir, next).then(setRoll, (err: unknown) => console.error('Roll not saved:', err))
+    },
+    [dir, file.name]
+  )
   // RAW: the camera profiles that Adobe software installed for this camera
   const sourceCamera = sourceImg && isLinear(sourceImg) ? sourceImg.camera : null
   const cameraProfiles = useCameraProfiles(sourceCamera)
@@ -338,6 +411,7 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
     (next: Tool) => {
       // The crop tool needs the whole frame on screen
       if (next === 'crop') zoom.command('fit')
+      if (next !== 'develop') setBasePicking(false)
       setTool(next)
     },
     [zoom.command]
@@ -355,10 +429,12 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
     const onDown = (e: KeyboardEvent): void => {
       // The export dialog handles its own keys
       if (exporting) return
-      if ((picking || targeting) && e.key === 'Escape') {
+      if ((picking || targeting || basePicking) && e.key === 'Escape') {
         e.stopPropagation()
         setPicking(false)
         setTargeting(false)
+        setBasePicking(false)
+        setLoupe(null)
         return
       }
       if ((e.key === 'e' || e.key === 'E') && (e.metaKey || e.ctrlKey)) {
@@ -377,6 +453,9 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
       } else if ((e.key === 'c' || e.key === 'C') && !e.metaKey && !e.ctrlKey && !e.altKey && !isTyping(document.activeElement)) {
         e.stopPropagation()
         toggleCrop()
+      } else if ((e.key === 'd' || e.key === 'D') && !e.metaKey && !e.ctrlKey && !e.altKey && !isTyping(document.activeElement)) {
+        e.stopPropagation()
+        pickTool('develop')
       } else if ((e.key === 'e' || e.key === 'E') && !e.metaKey && !e.ctrlKey && !e.altKey && !isTyping(document.activeElement)) {
         e.stopPropagation()
         pickTool('edit')
@@ -400,7 +479,7 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
       window.removeEventListener('keydown', onDown, true)
       window.removeEventListener('keyup', onUp, true)
     }
-  }, [close, cropping, toggleCrop, pickTool, exporting, picking, targeting])
+  }, [close, cropping, toggleCrop, pickTool, exporting, picking, targeting, basePicking])
 
   const change = <G extends 'whiteBalance' | 'tone' | 'light' | 'color'>(group: G, key: keyof EditParams[G], value: number): void =>
     set({ ...params, [group]: { ...params[group], [key]: value } })
@@ -511,6 +590,54 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
     setPicking(false)
   }
 
+  /** The scan under the pointer: a 9 × 9 pixel average of the small scan, and whether that area is even */
+  const scanAt = (clientX: number, clientY: number): { color: [number, number, number]; even: boolean } | null => {
+    const canvas = canvasRef.current
+    if (!canvas || !scan) return null
+    const r = canvas.getBoundingClientRect()
+    const tx = (clientX - r.left) / r.width
+    const ty = (clientY - r.top) / r.height
+    if (tx < 0 || tx > 1 || ty < 0 || ty > 1) return null
+    const [u, v] = outputToSource(srcSize[0], srcSize[1], params.geometry, tx, ty, cropping)
+    return sampleArea(scan, u, v)
+  }
+
+  /** A scan colour as the screen shows the plain scan (RAW: through the camera's colour matrix, as shot) */
+  const swatch = (rgb: [number, number, number]): string =>
+    cssOfScan(sourceImg && isLinear(sourceImg) ? (applyMatrix(rawColorMatrix(sourceImg.color, 0, 0), rgb).map((v) => v * Math.pow(2, sourceImg.baseline)) as [number, number, number]) : rgb)
+
+  /** Film base eyedropper: the clear film's colour becomes the base, and the levels follow it */
+  const pickBaseAt = (clientX: number, clientY: number): void => {
+    const hit = scanAt(clientX, clientY)
+    if (!hit || !scan) return
+    setPickNote(hit.even ? null : 'That area was not even (image, dust or an edge?). Pick a clean part of the border if the colours look wrong.')
+    const n = { ...params.negative, base: hit.color }
+    const levels = measureLevelsFor(n)
+    const next = { ...n, levels }
+    commit({ ...params, negative: next }, 'Film Base')
+    if (next.roll) saveRoll(next)
+    setBasePicking(false)
+    setLoupe(null)
+  }
+
+  const measureLevelsFor = (n: Negative): Negative['levels'] => (scan ? measureLevels(scan, n) : n.levels)
+
+  // The loupe shows the screen around the pointer, magnified
+  useEffect(() => {
+    const out = loupeRef.current
+    const canvas = canvasRef.current
+    if (!loupe || !out || !canvas) return
+    const r = canvas.getBoundingClientRect()
+    const k = canvas.width / r.width
+    const size = 24 * k
+    const ctx = out.getContext('2d')
+    if (!ctx) return
+    ctx.imageSmoothingEnabled = false
+    ctx.fillStyle = '#111'
+    ctx.fillRect(0, 0, out.width, out.height)
+    ctx.drawImage(canvas, (loupe.x - r.left) * k - size / 2, (loupe.y - r.top) * k - size / 2, size, size, 0, 0, out.width, out.height)
+  }, [loupe])
+
   const isDefaultGroup = (g: keyof EditParams): boolean => JSON.stringify(params[g]) === JSON.stringify(defaultParams()[g])
 
   return (
@@ -543,6 +670,16 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
             <path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />
           </svg>
         </button>
+        {isConverting(params.negative) && (
+          <button
+            className={showScan ? 'active' : undefined}
+            aria-pressed={showScan}
+            onClick={() => setShowScan(!showScan)}
+            title="Show the scan as it is, without the conversion"
+          >
+            Negative
+          </button>
+        )}
         <button
           className={compare ? 'active' : undefined}
           onPointerDown={() => setCompare(true)}
@@ -566,18 +703,53 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
 
       <div className="editor-body">
         <div
-          className={['edit-stage', cropping && 'cropping', picking && 'picking', targeting && 'targeting'].filter(Boolean).join(' ')}
+          className={['edit-stage', cropping && 'cropping', (picking || basePicking) && 'picking', targeting && 'targeting'].filter(Boolean).join(' ')}
           ref={holderRef}
           {...(ready && !cropping ? zoom.handlers : {})}
           onPointerDownCapture={(e) => {
             // With the eyedropper or the targeted adjustment on, the pointer works on colors, not on panning
-            if ((!picking && !targeting) || e.button !== 0) return
+            if ((!picking && !targeting && !basePicking) || e.button !== 0) return
             e.stopPropagation()
             e.preventDefault()
-            if (picking) pickColorAt(e.clientX, e.clientY)
+            if (basePicking) pickBaseAt(e.clientX, e.clientY)
+            else if (picking) pickColorAt(e.clientX, e.clientY)
             else startTarget(e.clientX, e.clientY)
           }}
+          onPointerMove={(e) => {
+            if (!basePicking) return
+            const hit = scanAt(e.clientX, e.clientY)
+            setLoupe(hit ? { x: e.clientX, y: e.clientY, ...hit } : null)
+          }}
+          onPointerLeave={() => setLoupe(null)}
         >
+          {basePicking && ready && (
+            <div className="base-pick-hint">
+              Click the clear film between frames or at the edge. <span className="muted">Esc to stop</span>
+            </div>
+          )}
+          {basePicking && loupe && holderRef.current && (
+            <div
+              className="base-loupe"
+              style={{
+                left: Math.min(loupe.x - holderRef.current.getBoundingClientRect().left + 24, holderRef.current.clientWidth - 200),
+                top: Math.max(8, loupe.y - holderRef.current.getBoundingClientRect().top - 80)
+              }}
+            >
+              <canvas ref={loupeRef} width={168} height={96} />
+              <div className="base-loupe-row">
+                <span className="negative-swatch" style={{ background: swatch(loupe.color) }} />
+                <span>
+                  <strong>Film base</strong>
+                  <span className="negative-rgb">
+                    <span className="r">{loupe.color[0].toFixed(2)}</span> <span className="g">{loupe.color[1].toFixed(2)}</span>{' '}
+                    <span className="b">{loupe.color[2].toFixed(2)}</span>
+                  </span>
+                </span>
+              </div>
+              <div className={loupe.even ? 'base-loupe-check ok' : 'base-loupe-check'}>{loupe.even ? 'Even area · 9 × 9 px average' : 'Not even: image, dust or an edge'}</div>
+            </div>
+          )}
+          {scanView && <span className="compare-tag">Negative</span>}
           {ready && cropping && (
             <CropOverlay
               canvas={canvasRef.current}
@@ -612,6 +784,28 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
 
         <aside className="edit-panel" ref={setPanel}>
           <h2 className="edit-panel-title">{TOOLS.find((t) => t.id === tool)!.label}</h2>
+
+          {tool === 'develop' && (
+            <NegativePanel
+              params={params}
+              set={set}
+              commit={commit}
+              scan={scan}
+              stock={stock}
+              roll={roll}
+              onRollSave={saveRoll}
+              picking={basePicking}
+              onPick={(on) => {
+                setBasePicking(on)
+                setPicking(false)
+                setTargeting(false)
+                setLoupe(null)
+              }}
+              pickNote={pickNote}
+              onOpenSheet={() => setSheetOpen(true)}
+              swatch={swatch}
+            />
+          )}
 
           {tool === 'crop' && (
             <Section title="Crop & Rotate" onReset={isDefaultGroup('geometry') ? undefined : () => resetGroup('geometry')}>
@@ -977,7 +1171,12 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
 
         <nav className="tool-rail" aria-label="Tools">
           {TOOLS.map((t) => {
-            const changed = t.id === 'edit' ? EDIT_GROUPS.some((g) => !isDefaultGroup(g)) : t.id === 'crop' && !isDefaultGroup('geometry')
+            const changed =
+              t.id === 'edit'
+                ? EDIT_GROUPS.some((g) => !isDefaultGroup(g))
+                : t.id === 'develop'
+                  ? params.negative.type !== 'none'
+                  : t.id === 'crop' && !isDefaultGroup('geometry')
             return (
               <button
                 key={t.id}
@@ -996,250 +1195,25 @@ export default function Editor({ file, onClose, onSaved }: Props): React.JSX.Ele
           })}
         </nav>
       </div>
+      {sheetOpen && (
+        <RollSheet
+          dir={dir}
+          files={(files ?? [file]).filter((f) => f.path.slice(0, f.path.length - f.name.length - 1) === dir)}
+          current={file}
+          params={params}
+          roll={roll}
+          onClose={() => setSheetOpen(false)}
+          onApplyCurrent={(r) => commit({ ...params, negative: withRoll(params.negative, r) }, 'Sync Roll')}
+          onRollSaved={setRoll}
+          onSaved={onSaved}
+          swatch={swatch}
+        />
+      )}
       {exporting && (
         <ExportDialog file={file} onClose={() => setExporting(false)} beforeExport={flush} capturePreview={capturePreview} />
       )}
     </div>
   )
-}
-
-interface FloatPos {
-  x: number
-  y: number
-}
-
-/** Where a section can float: `host` holds it while floating, dropping it on `dock` docks it again. */
-interface Detach {
-  host: HTMLElement | null
-  dock: HTMLElement | null
-}
-
-/** Pointer travel before a press on the head becomes a drag, so a plain click still opens and closes it */
-const DRAG_SLOP = 4
-const FLOAT_WIDTH = 260
-
-function Section({
-  title,
-  onReset,
-  detach,
-  hidden,
-  onDock,
-  children
-}: {
-  title: string
-  onReset?: () => void
-  /** Lets the section be dragged out of the panel and moved around the editor */
-  detach?: Detach
-  /** Not shown in the panel; a floating section still shows */
-  hidden?: boolean
-  /** Called when a floating section is docked again */
-  onDock?: () => void
-  children: React.ReactNode
-}): React.JSX.Element | null {
-  const [open, setOpen] = useState(() => !closedSections().has(title))
-  const [pos, setPos] = useState<FloatPos | null>(() => (detach ? floatingSections()[title] ?? null : null))
-  const [overDock, setOverDock] = useState(false)
-  const dragged = useRef(false)
-
-  const toggle = (): void => {
-    // The click that ends a drag must not also open or close the section
-    if (dragged.current) {
-      dragged.current = false
-      return
-    }
-    const closed = closedSections()
-    if (open) closed.add(title)
-    else closed.delete(title)
-    try {
-      localStorage.setItem(SECTIONS_KEY, JSON.stringify([...closed]))
-    } catch {
-      // Storage is a convenience; the toggle still works without it
-    }
-    setOpen(!open)
-  }
-
-  const place = (next: FloatPos | null): void => {
-    if (!next) onDock?.()
-    setPos(next)
-    const all = floatingSections()
-    if (next) all[title] = next
-    else delete all[title]
-    try {
-      localStorage.setItem(FLOATING_KEY, JSON.stringify(all))
-    } catch {
-      // As above
-    }
-  }
-
-  // Show the panel as the drop target while a floating section is over it
-  const dock = detach?.dock
-  useEffect(() => {
-    dock?.classList.toggle('dock-target', overDock)
-  }, [dock, overDock])
-
-  // Window listeners, not pointer capture: the section moves between the panel and the host while it is dragged
-  const startDrag = (e: React.PointerEvent<HTMLElement>): void => {
-    if (!detach?.host || e.button !== 0 || (e.target as HTMLElement).closest('.no-drag')) return
-    const host = detach.host
-    const box = e.currentTarget.closest('section')!.getBoundingClientRect()
-    const grab = { x: e.clientX - box.left, y: e.clientY - box.top }
-    const start = { x: e.clientX, y: e.clientY }
-    let moved = false
-    let last: FloatPos | null = null
-    let over = false
-    const onMove = (ev: PointerEvent): void => {
-      if (!moved && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < DRAG_SLOP) return
-      moved = true
-      const r = host.getBoundingClientRect()
-      last = {
-        x: Math.round(Math.min(r.width - FLOAT_WIDTH, Math.max(0, ev.clientX - r.left - grab.x))),
-        y: Math.round(Math.min(r.height - 40, Math.max(0, ev.clientY - r.top - grab.y)))
-      }
-      const d = detach.dock?.getBoundingClientRect()
-      over = !!d && ev.clientX >= d.left && ev.clientX <= d.right && ev.clientY >= d.top && ev.clientY <= d.bottom
-      setPos(last)
-      setOverDock(over)
-    }
-    const onUp = (): void => {
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      window.removeEventListener('pointercancel', onUp)
-      if (!moved) return
-      dragged.current = true
-      // The click event may not follow (pointer up elsewhere), so do not keep swallowing clicks
-      window.setTimeout(() => (dragged.current = false), 0)
-      setOverDock(false)
-      place(over ? null : last)
-    }
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-    window.addEventListener('pointercancel', onUp)
-  }
-
-  const floating = detach?.host && pos
-  const section = (
-    <section
-      className={['edit-section', !open && 'closed', floating && 'floating'].filter(Boolean).join(' ')}
-      style={floating ? { left: `min(${pos.x}px, calc(100% - ${FLOAT_WIDTH}px))`, top: `min(${pos.y}px, calc(100% - 40px))`, width: FLOAT_WIDTH } : undefined}
-    >
-      <div className={detach ? 'edit-section-head draggable' : 'edit-section-head'} onPointerDown={startDrag}>
-        <h3>
-          <button className="section-toggle" onClick={toggle} aria-expanded={open}>
-            <svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
-              <path d="M2.5 4.5 6 8l3.5-3.5" />
-            </svg>
-            {title}
-          </button>
-        </h3>
-        {/* Always rendered so the head keeps its height; hidden when the group is default */}
-        <button
-          className={onReset ? 'link small no-drag' : 'link small no-drag concealed'}
-          onClick={onReset}
-          disabled={!onReset}
-          tabIndex={onReset ? undefined : -1}
-          aria-hidden={!onReset}
-        >
-          Reset
-        </button>
-        {detach && (
-          <button
-            className="icon no-drag dock-button"
-            onClick={() => place(floating ? null : { x: 24, y: 64 })}
-            aria-label={floating ? `Dock ${title} in the panel` : `Float ${title}`}
-            title={floating ? 'Put back in the panel (or drag it onto the panel)' : 'Float this panel (or drag it out)'}
-          >
-            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden>
-              {floating ? (
-                <path d="M2.5 3.5h11v9h-11zM9.5 3.5v9" />
-              ) : (
-                <path d="M6.5 3.5h-4v9h9v-4M9 2.5h4.5V7M13.5 2.5 8 8" />
-              )}
-            </svg>
-          </button>
-        )}
-      </div>
-      {open && <div className="edit-section-body">{children}</div>}
-    </section>
-  )
-  if (!floating) return hidden ? null : section
-  return (
-    <>
-      {!hidden && <p className="muted small float-note">{title} floats over the photo. Drag it back here, or use its dock button.</p>}
-      {createPortal(section, detach.host!)}
-    </>
-  )
-}
-
-/** A collapsible group inside a section (like Curve, Color Mixer and Color Grading in Lightroom) */
-function SubSection({
-  title,
-  onReset,
-  children
-}: {
-  title: string
-  onReset?: () => void
-  children: React.ReactNode
-}): React.JSX.Element {
-  const id = `sub:${title}`
-  const [open, setOpen] = useState(() => !closedSections().has(id))
-  const toggle = (): void => {
-    const closed = closedSections()
-    if (open) closed.add(id)
-    else closed.delete(id)
-    try {
-      localStorage.setItem(SECTIONS_KEY, JSON.stringify([...closed]))
-    } catch {
-      // Storage is a convenience; the toggle still works without it
-    }
-    setOpen(!open)
-  }
-  return (
-    <div className={open ? 'sub-section' : 'sub-section closed'}>
-      <div className="sub-section-head">
-        <button className="sub-toggle" onClick={toggle} aria-expanded={open}>
-          <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
-            <path d="M2.5 4.5 6 8l3.5-3.5" />
-          </svg>
-          {title}
-        </button>
-        {onReset && (
-          <button className="link small" onClick={onReset}>
-            Reset
-          </button>
-        )}
-      </div>
-      {open && <div className="sub-section-body">{children}</div>}
-    </div>
-  )
-}
-
-const SECTIONS_KEY = 'darkroom.editor.closedSections'
-const FLOATING_KEY = 'darkroom.editor.floatingSections'
-
-/** Titles of the sections the user collapsed; kept per viewer in localStorage. */
-function closedSections(): Set<string> {
-  try {
-    const raw: unknown = JSON.parse(localStorage.getItem(SECTIONS_KEY) ?? '[]')
-    return new Set(Array.isArray(raw) ? raw.filter((t): t is string => typeof t === 'string') : [])
-  } catch {
-    return new Set()
-  }
-}
-
-/** Positions of the sections the user dragged out of the panel, by title. */
-function floatingSections(): Record<string, FloatPos> {
-  try {
-    const raw: unknown = JSON.parse(localStorage.getItem(FLOATING_KEY) ?? '{}')
-    const out: Record<string, FloatPos> = {}
-    if (raw && typeof raw === 'object')
-      for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-        const p = v as Partial<FloatPos> | null
-        if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) out[k] = { x: p.x!, y: p.y! }
-      }
-    return out
-  } catch {
-    return {}
-  }
 }
 
 /** A small JPEG of what the canvas shows now, for a snapshot row. */

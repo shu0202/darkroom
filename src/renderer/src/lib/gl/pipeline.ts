@@ -5,6 +5,7 @@ import { getCameraProfile } from '../cameraProfiles'
 import type { Cube } from '../../../../shared/cube'
 import type { CameraProfileData } from '../../../../shared/dcp'
 import { dcpName } from '../../../../shared/edits'
+import { isConverting, negativeSetup, profileTable, PROFILE_TABLE as NEG_TABLE, type ScanImage } from '../../../../shared/negative'
 import { apply, rawColorMatrix, type RawColor } from '../../../../shared/rawColor'
 import { dcpSetup, hueSatTexture, matchExposure, PROPHOTO_TO_SRGB } from './dcpColor'
 import { hueOffset, pointRef, toGl, whiteBalanceMatrix } from './color'
@@ -15,7 +16,8 @@ import type { EditSource } from './source'
  * WebGL2 edit pipeline. The source is sampled as sRGB (the GPU decodes it to linear light),
  * every pass works in linear light on float textures, and the last pass encodes to sRGB.
  *
- *   source ─► develop ─► tone ─► curves ─► color ─► look ─► output ─► canvas
+ *   source ─► negative ─► develop ─► tone ─► curves ─► color ─► look ─► output ─► canvas
+ *   negative: film negative / slide conversion (off unless the photo is a scan; src/shared/negative.ts)
  *   develop: white balance, exposure; RAW: camera matrix, highlight shoulder, profile tone curve
  *   tone: contrast, brightness, whites / blacks; highlights / shadows on an edge-aware base layer
  *         (fast guided filter of log luminance, made just before this pass: see baseLayer())
@@ -207,6 +209,16 @@ void main() {
   outColor = vec4(sum / 16.0, 0.0, 1.0);
 }`
 
+/** The source at a small size (box average of 4 × 4 bilinear taps), for the negative tools */
+const ANALYSIS_DOWN = `${HEAD}
+uniform vec2 uFootprint;
+void main() {
+  vec3 sum = vec3(0.0);
+  for (int j = 0; j < 4; j++)
+    for (int i = 0; i < 4; i++) sum += max(texture(uInput, vUv + (vec2(float(i), float(j)) - 1.5) / 4.0 * uFootprint).rgb, 0.0);
+  outColor = vec4(sum / 16.0, 1.0);
+}`
+
 /** One direction of a box blur (all channels); the radius is in grid pixels */
 const BASE_BOX = `${HEAD}
 uniform vec2 uStep;
@@ -231,6 +243,74 @@ void main() {
 }`
 
 export const PASSES: PassDef[] = [
+  {
+    name: 'negative',
+    frag: `${HEAD}
+uniform float uMode;       // 0 = off, 1 = color negative, 2 = B&W negative, 3 = slide
+uniform vec3 uBase;        // clear film colour (linear, as in the file)
+uniform vec3 uLo;          // per channel: s at the black point
+uniform vec3 uHi;          // per channel: s at the white point
+uniform float uRange;      // scene range in log10 units
+uniform vec3 uShadows;     // shadow colour: shift of x, strongest at black
+uniform vec3 uHighlights;  // highlight colour: shift of x, strongest at white
+uniform float uSat;
+uniform float uCurveOn;
+uniform sampler2D uCurve;  // tone profile, gamma 2.2 space
+const float CURVE_SIZE = ${NEG_TABLE}.0;
+const float LN10 = 2.302585093;
+float curve(float y) {
+  if (y > 1.0) return y; // above white: kept for Highlights / Whites
+  float p = pow(y, 1.0 / 2.2);
+  return pow(max(texture(uCurve, vec2(p * (CURVE_SIZE - 1.0) / CURVE_SIZE + 0.5 / CURVE_SIZE, 0.5)).r, 0.0), 2.2);
+}
+void main() {
+  vec3 c = texture(uInput, vUv).rgb;
+  if (uMode < 0.5) {
+    outColor = vec4(c, 1.0);
+    return;
+  }
+  // s: density above the clear film (negative), or log transmission (slide)
+  vec3 v = max(c, 1e-6);
+  vec3 s = uMode > 2.5 ? log(v) / LN10 : log(uBase / v) / LN10;
+  vec3 x = (s - uLo) / (uHi - uLo);
+  if (uMode > 1.5 && uMode < 2.5) x = vec3((x.r + x.g + x.b) / 3.0);
+  x = clamp(x, -0.2, 1.2);
+  vec3 lo = max(1.0 - x, 0.0);
+  vec3 hi = max(x, 0.0);
+  x += uShadows * lo * lo + uHighlights * hi * hi;
+  float k = pow(10.0, -uRange);
+  vec3 y = max((pow(vec3(10.0), uRange * (x - 1.0)) - k) / (1.0 - k), 0.0);
+  if (uCurveOn > 0.5) y = vec3(curve(y.r), curve(y.g), curve(y.b));
+  float l = dot(y, LUMA);
+  outColor = vec4(max(l + (y - l) * uSat, 0.0), 1.0);
+}`,
+    uniforms: (p) => {
+      const n = negativeSetup(p.negative)
+      const curveOn = n.mode !== 0 && p.negative.profile !== 'linear'
+      return {
+        uMode: f(n.mode),
+        uBase: v3(n.base),
+        uLo: v3(n.lo),
+        uHi: v3(n.hi),
+        uRange: f(n.range),
+        uShadows: v3(n.shadows),
+        uHighlights: v3(n.highlights),
+        uSat: f(n.saturation),
+        uCurveOn: f(curveOn ? 1 : 0),
+        uCurve: {
+          kind: 'table',
+          key: curveOn ? p.negative.profile : 'none',
+          size: NEG_TABLE,
+          build: () => {
+            const table = profileTable(curveOn ? p.negative.profile : 'linear')
+            const out = new Float32Array(NEG_TABLE * 4)
+            for (let i = 0; i < NEG_TABLE; i++) out[i * 4] = table[i]
+            return out
+          }
+        }
+      }
+    }
+  },
   {
     name: 'develop',
     frag: `${HEAD}
@@ -309,16 +389,20 @@ void main() {
 }`,
     uniforms: (p, ctx) => {
       const wb = p.whiteBalance
-      const dcpProfile = ctx.raw && ctx.camera ? dcpOf(p, ctx.camera) : null
-      const dcp = dcpProfile && ctx.raw ? dcpSetup(dcpProfile.data, ctx.raw, wb.temperature, wb.tint) : null
+      // A converted negative is already a finished positive: no camera matrix, profile or base
+      // exposure (they are made for a scene, not for film); white balance works on the positive
+      const negative = isConverting(p.negative)
+      const raw = negative ? null : ctx.raw
+      const dcpProfile = raw && ctx.camera ? dcpOf(p, ctx.camera) : null
+      const dcp = dcpProfile && raw ? dcpSetup(dcpProfile.data, raw, wb.temperature, wb.tint) : null
       // A DCP without a tone curve (Adobe Standard) gets the built-in Color curve, as Adobe adds its own default curve
       const builtIn =
-        ctx.raw && (dcp ? !dcpProfile!.data.toneCurve : p.profile.camera !== 'linear')
+        raw && (dcp ? !dcpProfile!.data.toneCurve : p.profile.camera !== 'linear')
           ? PROFILE_CURVES[dcp ? 'color' : p.profile.camera === 'neutral' ? 'neutral' : 'color']
           : null
       const builtInName = builtIn === PROFILE_CURVES.neutral ? 'neutral' : 'color'
       // The profile's own tone curve brightens by itself, so its exposure is matched to the camera's JPEG again
-      const base = dcp && dcpProfile!.data.toneCurve ? ctx.matchedExposure(dcpProfile!) : ctx.baseline
+      const base = negative ? 0 : dcp && dcpProfile!.data.toneCurve ? ctx.matchedExposure(dcpProfile!) : ctx.baseline
       const hs = dcpProfile?.data.hueSatMap1 ?? null
       const look = dcpProfile?.data.lookTable ?? null
       const dims = (m: typeof hs): Uniform => ({ kind: '4f', value: m ? [m.hues, m.sats, m.vals, m.srgb ? 1 : 0] : [0, 1, 1, 0] })
@@ -326,7 +410,7 @@ void main() {
       return {
         uWhite: {
           kind: 'mat3',
-          value: toGl(dcp ? dcp.toProPhoto : ctx.raw ? rawColorMatrix(ctx.raw, wb.temperature, wb.tint) : whiteBalanceMatrix(wb.temperature, wb.tint))
+          value: toGl(dcp ? dcp.toProPhoto : raw ? rawColorMatrix(raw, wb.temperature, wb.tint) : whiteBalanceMatrix(wb.temperature, wb.tint))
         },
         uGain: f(Math.pow(2, p.tone.exposure + base)),
         uProfile: f(builtIn ? 1 : 0),
@@ -764,6 +848,8 @@ export class EditPipeline {
   private exposures = new Map<string, number>()
   private camera = ''
   private histogramProgram: Program | null = null
+  private analysisProgram: WebGLProgram | null = null
+  private analysis: { edge: number; image: ScanImage } | null = null
   private histogramTarget: (Target & { width: number; height: number }) | null = null
   private outputTarget: (Target & { width: number; height: number }) | null = null
   private sampled: [number, number, number] | null = null
@@ -796,6 +882,7 @@ export class EditPipeline {
   setSource(source: EditSource | (TexImageSource & { width: number; height: number })): void {
     const { gl } = this
     this.disposeTextures()
+    this.analysis = null
     // The canvas gets its size in render(); an export never draws to it, so it stays small
     this.source = this.texture()
     if ('baseline' in source) {
@@ -959,6 +1046,49 @@ export class EditPipeline {
     return sum.map((s) => s / (N * N)) as [number, number, number]
   }
 
+  /**
+   * The source as it comes from the file (linear light, before any edit), at most `edge` pixels on
+   * the long side, top row first. The negative tools measure the film base and levels on it.
+   * Cached until the source changes.
+   */
+  analysisImage(edge = 512): ScanImage | null {
+    const { gl } = this
+    if (!this.source) return null
+    if (this.analysis?.edge === edge) return this.analysis.image
+    const k = Math.min(1, edge / Math.max(this.width, this.height))
+    const w = Math.max(1, Math.round(this.width * k))
+    const h = Math.max(1, Math.round(this.height * k))
+    const program = (this.analysisProgram ??= this.linkBase(ANALYSIS_DOWN))
+    const texture = this.texture()
+    if (this.floatTargets) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null)
+    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+    const fbo = gl.createFramebuffer()!
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0)
+    gl.viewport(0, 0, w, h)
+    gl.bindVertexArray(this.vao)
+    gl.useProgram(program)
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, this.source)
+    gl.uniform1i(gl.getUniformLocation(program, 'uInput'), 0)
+    gl.uniform2f(gl.getUniformLocation(program, 'uFootprint'), 1 / w, 1 / h)
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+    const px = this.floatTargets ? new Float32Array(w * h * 4) : new Uint8Array(w * h * 4)
+    gl.readPixels(0, 0, w, h, gl.RGBA, this.floatTargets ? gl.FLOAT : gl.UNSIGNED_BYTE, px)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.deleteFramebuffer(fbo)
+    gl.deleteTexture(texture)
+    const scale = this.floatTargets ? 1 : 1 / 255
+    const data = new Float32Array(w * h * 3)
+    // GL rows run bottom to top
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++)
+        for (let c = 0; c < 3; c++) data[(y * w + x) * 3 + c] = px[((h - 1 - y) * w + x) * 4 + c] * scale
+    const image = { width: w, height: h, data }
+    this.analysis = { edge, image }
+    return image
+  }
+
   /** Largest texture side this GPU supports */
   get maxTextureSize(): number {
     return this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) as number
@@ -1049,6 +1179,8 @@ export class EditPipeline {
     if (this.blankTexture) gl.deleteTexture(this.blankTexture)
     this.blankTexture = null
     if (this.basePrograms) for (const prog of Object.values(this.basePrograms)) gl.deleteProgram(prog)
+    if (this.analysisProgram) gl.deleteProgram(this.analysisProgram)
+    this.analysisProgram = null
     this.basePrograms = null
     if (this.histogramTarget) {
       gl.deleteFramebuffer(this.histogramTarget.fbo)
