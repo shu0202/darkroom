@@ -44,6 +44,7 @@ export const PRESET_GROUPS: { group: EditGroup; label: string }[] = [
   { group: 'pointColor', label: 'Point Color' },
   { group: 'colorBalance', label: 'Color Grading' },
   { group: 'effects', label: 'Grain & Vignette' },
+  { group: 'detail', label: 'Noise Reduction' },
   { group: 'geometry', label: 'Crop & Rotate' }
 ]
 

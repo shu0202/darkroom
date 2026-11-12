@@ -171,14 +171,17 @@ Estimate: 3–6 weeks.
   - [x] Sidecar group `negative`; **Negative** button in the editor bar shows the plain scan
   - Tested on RAW camera scans (Canon CR3: Kodak Gold 200 × 2 from one roll, Ilford HP5) and JPEG strip scans
   - Not done yet: Split (negative | positive) view, filmstrip of the roll in the editor, dashed analysis-area overlay
-- [ ] **Basic denoise** (classic, no AI): **Detail** section in the Edit panel with **Noise Reduction: Luminance** and **Color** sliders (0–100, default 0). The AI denoise stays in phase 6
-  - [ ] New `denoise` pass between `develop` and `tone`: linear light with white balance applied, before contrast, curves and the LUT stretch the noise; the tone pass's base layer gets the clean image; grain (in `output`) is added after it
-  - [ ] Split into luma and chroma: chroma gets strong smoothing with a large radius (guided filter, guided by luma); luma gets light smoothing (à-trous wavelet shrinkage, 4–5 levels, soft threshold per level)
-  - [ ] Variance stabilization (`sqrt` or Anscombe) before the filter and its inverse after it, so one strength works in shadows and highlights
-  - [ ] Multi-pass levels made just before the `denoise` pass, the same way as `baseLayer()` before `tone`; the passes run only when a slider is not 0
-  - [ ] Proxy vs export: the proxy downscale already averages away most noise, so scale the strength and radius by the proxy-to-full-size ratio; compare the editor and a full-size export side by side
-  - [ ] Sidecar group `detail`: `{ luminance, color }`, defaults 0 (output does not change for old edits, so no `RENDER_VERSION` increase)
-  - [ ] Tested on high-ISO RAW (CR3, RAF) and JPEG: no plastic look at medium values, no color bleed across edges, export time and GPU memory at full size
+- [x] **Basic denoise** (classic, no AI): **Detail** section in the Edit panel, after Effects, like Lightroom's Detail panel. The AI denoise stays in phase 6
+  - [x] Sliders as in Lightroom: **Luminance**, **Detail** (50), **Contrast** (0); **Color**, **Detail** (50), **Smoothness** (50); all 0–100. Each Detail / Contrast / Smoothness is greyed out while its main slider is 0. Lightroom sets Color to 25 for RAW files; here it is 0, so old edits do not change.
+  - [x] New `denoise` pass between `develop` and `tone` (linear light, white balance applied; before contrast, curves and the LUT; grain is added after it). The passes run only when Luminance or Color is above 0, and only with float targets (else the photo stays as it is)
+  - [x] Method: edge-avoiding à-trous wavelets (Hanika et al. 2011), 5 levels, soft threshold per level, in a noise-stabilized opponent space: √ of linear RGB, then an orthonormal Y / C1 / C2 split. One wavelet stack does luma and chroma, each with its own thresholds. The edge stop uses luma differences; Color Detail adds chroma differences, so colors do not bleed across edges. Chosen in place of the planned guided filter for chroma: one set of passes, and Smoothness maps to the coarse levels. Code: `denoiseLayer()` in `pipeline.ts`
+  - [x] Thresholds follow the photo's own noise: sigma of Y, C1, C2 measured on a 320 px centre patch (median absolute Haar HH / 0.6745, `measureNoise()`), kept until something before the pass changes. So the proxy, thumbnails and full-size export each get thresholds for their own noise (in place of a fixed proxy-to-full-size ratio). Luminance 100 = 3 σ, Color 100 = 4 σ; Detail lowers the two fine levels, Contrast the luma coarse levels, Smoothness raises the chroma coarse levels
+  - [x] Memory: three extra full-size RGBA16F textures (the denoise pass's own target is the fourth), made the first time the passes run
+  - [x] Sidecar and preset group `detail`: `{ luminance, luminanceDetail, luminanceContrast, color, colorDetail, smoothness }`; defaults give the same output, so no `RENDER_VERSION` increase
+  - [x] Tested on a synthetic noisy image (luma σ 10.7, chroma σ 8.5 in 8-bit): Luminance 50 → 2.0, 100 → 0.5; Color 50 → 0.8; a sharp edge stays sharp; a clean image does not change at all (largest difference 0); Color Detail 0 gives clear color bleed, 50 a little. 15 ms per render at 2560 × 1707 (8 ms without)
+  - [x] **Auto** button in the Noise Reduction head: measures the noise on a 512 px full-size square from the middle of the photo (`photo://patch/`: RAW = the full-size decode, cropped in `centrePatch()`; other photos = an upright PNG crop, `getCentrePatch()`), through the passes before denoise with the photo's edits (`EditPipeline.noiseSigma()`), then sets Luminance and Color (`autoDenoise()`); one undo step, "Auto Noise Reduction". The proxy is not used: its downscale averages most of the noise away. A RAW file needs its full-size decode (a few seconds; about 10 s for X-Trans), and the button shows "Measuring…" until then
+  - [x] Mapping, in 8-bit steps of noise near mid grey (σ per step measured on synthetic noise: luma 0.007, chroma 0.0039 √ units, the same at grey levels 60, 128 and 200): clean photos (below 1.5 luma / 0.8 chroma steps) get 0; Luminance 60 at 12 steps; Color about 15 + 6 per step; both stop at 70, rounded to 5. Synthetic tests: 4 / 2 steps → 15 / 25; 10 / 6 → 50 / 45; 20 / 12 → 70 / 70
+  - Not done yet: test on real high-ISO RAW (CR3, RAF) and JPEG photos, also Auto's RAW patch path; texture (hair, foliage) at medium values; export time and GPU memory at full size (phase 5)
 - [ ] Masks: brush, linear gradient, radial gradient
 - [ ] Each mask has its own set of adjustments
 - [ ] Lightroom `.xmp` / `.lrtemplate` preset import (approximate mapping): after masks, so presets with Clarity, Texture, Dehaze and masks lose less
@@ -237,8 +240,9 @@ Tune the phase 3 and phase 4 tools against reference photos before new tools are
   - [ ] Starting values for each film stock label
   - [ ] Check white balance, Color Grading, Color Mixer and Point Color ranges on converted negatives
 - [ ] **Basic denoise** (if necessary)
-  - [ ] Default strength per ISO (from EXIF), so a new photo starts close to correct; maybe per-camera noise profiles, like darktable's profiled denoise
-  - [ ] Wavelet thresholds and the chroma radius against high-ISO test photos from each camera: fine texture (hair, foliage) kept, no blotches in shadows
+  - [ ] **Auto** mapping (`autoDenoise()`) against real photos: real camera noise is correlated (demosaicing, JPEG), so the synthetic σ per step may be too low or too high; maybe use the ISO (from EXIF) as a second input, or per-camera noise profiles, like darktable's profiled denoise
+  - [ ] Wavelet thresholds (Luminance 100 = 3 σ, Color 100 = 4 σ, per-level weights, `NR_GAIN_CHROMA`) against high-ISO test photos from each camera: fine texture (hair, foliage) kept, no blotches in shadows. Luminance 50 is already strong on the synthetic test
+  - [ ] Noise measurement: the centre patch can be out of focus or a plain sky; maybe several patches
   - [ ] Editor ↔ full-size export: the same amount of noise is visible at 1:1
   - [ ] Add the denoise passes to the **Export cost** measurement above
 - [ ] **Masks**

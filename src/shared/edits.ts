@@ -121,6 +121,25 @@ export interface Effects {
   }
 }
 
+/**
+ * Detail panel: classic noise reduction (Lightroom's Noise Reduction sliders, same names and
+ * defaults except Color, which Lightroom sets to 25 for RAW files). Off while Luminance and Color are 0.
+ */
+export interface Detail {
+  /** 0 … 100: luminance (grain) noise reduction */
+  luminance: number
+  /** 0 … 100, default 50: higher keeps more fine detail (and some noise) */
+  luminanceDetail: number
+  /** 0 … 100, default 0: higher keeps more local contrast in larger shapes */
+  luminanceContrast: number
+  /** 0 … 100: color noise reduction */
+  color: number
+  /** 0 … 100, default 50: higher keeps thin color edges (less color bleed, some speckles stay) */
+  colorDetail: number
+  /** 0 … 100, default 50: higher also removes large, soft color blotches (mottling) */
+  smoothness: number
+}
+
 /** Base look for RAW files, like Lightroom's Adobe Color / Adobe Neutral; other photos already have one */
 export const CAMERA_PROFILES = ['color', 'neutral', 'linear'] as const
 /**
@@ -180,6 +199,7 @@ export interface EditParams {
   colorMixer: Record<MixRange, MixAdjust>
   pointColor: { points: PointColor[] }
   effects: Effects
+  detail: Detail
 }
 
 export type EditGroup = keyof EditParams
@@ -253,6 +273,21 @@ export const defaultEffects = (): Effects => ({
   vignette: { amount: 0, midpoint: 50, feather: 50, roundness: 0 }
 })
 
+export const defaultDetail = (): Detail => ({
+  luminance: 0,
+  luminanceDetail: 50,
+  luminanceContrast: 0,
+  color: 0,
+  colorDetail: 50,
+  smoothness: 50
+})
+
+/** Side of the full-size centre patch that Auto noise reduction measures the photo's noise on */
+export const NOISE_PATCH_EDGE = 512
+
+/** True when the noise reduction passes run */
+export const denoiseOn = (d: Detail): boolean => d.luminance > 0 || d.color > 0
+
 export const defaultProfile = (): Profile => ({ camera: 'color', lut: null, lutAmount: 100 })
 
 export const defaultParams = (): EditParams => ({
@@ -267,7 +302,8 @@ export const defaultParams = (): EditParams => ({
   light: { highlights: 0, shadows: 0, whites: 0, blacks: 0 },
   colorMixer: mixer(),
   pointColor: { points: [] },
-  effects: defaultEffects()
+  effects: defaultEffects(),
+  detail: defaultDetail()
 })
 
 const clamp = (v: unknown, min: number, max: number, fallback: number): number =>
@@ -333,6 +369,7 @@ export function normalizeParams(raw: unknown): EditParams {
   const grain = obj(fx.grain)
   const vig = obj(fx.vignette)
   const prof = obj(p.profile)
+  const det = obj(p.detail)
   return {
     negative: normalizeNegative(p.negative),
     profile: {
@@ -405,6 +442,14 @@ export function normalizeParams(raw: unknown): EditParams {
         feather: clamp(vig.feather, 0, 100, 50),
         roundness: clamp(vig.roundness, -100, 100, 0)
       }
+    },
+    detail: {
+      luminance: clamp(det.luminance, 0, 100, 0),
+      luminanceDetail: clamp(det.luminanceDetail, 0, 100, 50),
+      luminanceContrast: clamp(det.luminanceContrast, 0, 100, 0),
+      color: clamp(det.color, 0, 100, 0),
+      colorDetail: clamp(det.colorDetail, 0, 100, 50),
+      smoothness: clamp(det.smoothness, 0, 100, 50)
     }
   }
 }

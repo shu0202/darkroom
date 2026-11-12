@@ -694,6 +694,9 @@ input[type='range']:focus-visible::-webkit-slider-thumb {
 .slider-value {
   font-variant-numeric: tabular-nums;
 }
+.slider.disabled {
+  opacity: 0.4;
+}
 .slider input[type='range'] {
   --thumb: 16px;
   display: block;

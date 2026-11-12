@@ -1,4 +1,4 @@
-import { defaultParams, MAX_POINT_COLORS, MIX_RANGES, type ColorWheel, type EditParams } from '../../../../shared/edits'
+import { defaultParams, denoiseOn, MAX_POINT_COLORS, MIX_RANGES, type ColorWheel, type Detail, type EditParams } from '../../../../shared/edits'
 import { curvesLut, LUT_SIZE, makeCurve } from '../curves'
 import { getLut } from '../luts'
 import { getCameraProfile } from '../cameraProfiles'
@@ -16,9 +16,11 @@ import type { EditSource } from './source'
  * WebGL2 edit pipeline. The source is sampled as sRGB (the GPU decodes it to linear light),
  * every pass works in linear light on float textures, and the last pass encodes to sRGB.
  *
- *   source ─► negative ─► develop ─► tone ─► curves ─► color ─► look ─► output ─► canvas
+ *   source ─► negative ─► develop ─► denoise ─► tone ─► curves ─► color ─► look ─► output ─► canvas
  *   negative: film negative / slide conversion (off unless the photo is a scan; src/shared/negative.ts)
  *   develop: white balance, exposure; RAW: camera matrix, highlight shoulder, profile tone curve
+ *   denoise: classic noise reduction (luminance, color) from wavelet levels made just before this
+ *            pass (see denoiseLayer()); off while both sliders are 0
  *   tone: contrast, brightness, whites / blacks; highlights / shadows on an edge-aware base layer
  *         (fast guided filter of log luminance, made just before this pass: see baseLayer())
  *   curves · color: vibrance, saturation, color mixer, color balance · look: 3D LUT
@@ -45,7 +47,7 @@ type Uniform =
   /** Any RGB 3D table (a camera profile's hue / saturation map), uploaded once per `key`; key 'none' = empty */
   | { kind: 'volume'; key: string; build(): Volume }
   /** A texture made earlier in the same render (the edge-aware base layer) */
-  | { kind: 'runtime'; name: 'base' }
+  | { kind: 'runtime'; name: 'base' | 'denoise' }
 
 interface Volume {
   width: number
@@ -79,6 +81,8 @@ interface RenderContext {
   camera: string
   /** Base exposure for a camera profile with its own tone curve (matched to the camera's JPEG) */
   matchedExposure(profile: LoadedDcp): number
+  /** True when the noise reduction texture was made for this render */
+  denoised: boolean
 }
 
 /** Entries of a DCP tone curve table: the curve is on linear values, so it needs fine steps near black */
@@ -241,6 +245,99 @@ void main() {
   float a = variance / (variance + uEps);
   outColor = vec4(a, m.x * (1.0 - a), 0.0, 1.0);
 }`
+
+/**
+ * Noise reduction: edge-avoiding à-trous wavelets (Hanika et al. 2011) with soft thresholds, in a
+ * noise-stabilized opponent space: √ of linear RGB (shot noise gets about the same strength in
+ * shadows and highlights), then an orthonormal luma / chroma split (Y, C1, C2), so the noise has
+ * the same size in each channel. The noise level is measured on the photo itself (see
+ * measureNoise()), so the proxy, thumbnails and the full-size export get thresholds that fit
+ * their own noise.
+ */
+const NR_LEVELS = 5
+/** Standard deviation of each à-trous (B3 spline) detail level for unit white noise (Starck & Murtagh) */
+const NR_GAIN = [0.89, 0.201, 0.086, 0.042, 0.021]
+/** Chroma noise is not white (demosaicing and JPEG make blotches), so the coarse levels get more */
+const NR_GAIN_CHROMA = [0.89, 0.3, 0.18, 0.12, 0.08]
+/** Edge stop: neighbours that differ by more than about this many noise sigmas are not averaged */
+const NR_RANGE = 2.5
+/** Smallest noise sigma used (√ units), so a clean photo does not divide by 0 */
+const NR_MIN_SIGMA = 0.002
+/** Side of the centre patch the noise level is measured on */
+const NR_PATCH = 320
+
+/** Linear RGB → stabilized opponent space (Y, C1, C2) */
+const NR_SPLIT = `${HEAD}
+void main() {
+  vec3 c = texture(uInput, vUv).rgb;
+  vec3 s = sign(c) * sqrt(abs(c));
+  outColor = vec4(dot(s, vec3(0.57735027)), (s.r - s.b) * 0.70710678, (s.r - 2.0 * s.g + s.b) * 0.40824829, 1.0);
+}`
+
+/** One à-trous level: 5 × 5 B3 spline taps, uStep apart, that stop at luma (and with Color Detail, chroma) edges */
+const NR_SMOOTH = `${HEAD}
+uniform vec2 uStep;
+uniform vec2 uRange; // 1 / (2 σr²) for luma differences, and for chroma differences (0 = luma only)
+const float B3[5] = float[5](0.0625, 0.25, 0.375, 0.25, 0.0625);
+void main() {
+  vec3 mid = texture(uInput, vUv).rgb;
+  vec3 sum = vec3(0.0);
+  float total = 0.0;
+  for (int j = 0; j < 5; j++)
+    for (int i = 0; i < 5; i++) {
+      vec3 q = texture(uInput, vUv + vec2(float(i - 2), float(j - 2)) * uStep).rgb;
+      vec3 d = q - mid;
+      float w = B3[i] * B3[j] * exp(-d.x * d.x * uRange.x - dot(d.yz, d.yz) * uRange.y);
+      sum += q * w;
+      total += w;
+    }
+  outColor = vec4(sum / total, 1.0);
+}`
+
+/** Removes what the soft threshold takes away from one level: acc − (detail − shrunk detail) */
+const NR_SHRINK = `${HEAD}
+uniform sampler2D uFine;
+uniform sampler2D uCoarse;
+uniform vec3 uThreshold;
+void main() {
+  vec3 d = texture(uFine, vUv).rgb - texture(uCoarse, vUv).rgb;
+  vec3 kept = sign(d) * max(abs(d) - uThreshold, 0.0);
+  outColor = vec4(texture(uInput, vUv).rgb - (d - kept), 1.0);
+}`
+
+/** Per-level thresholds (√ units) for Y, C1, C2 from the sliders and the measured noise sigmas */
+function denoiseThresholds(d: Detail, sigma: [number, number, number]): [number, number, number][] {
+  const kY = 3 * (d.luminance / 100)
+  const kC = 4 * (d.color / 100)
+  // Detail lowers the fine-level thresholds (keeps texture); Contrast lowers the coarse ones
+  const fine = (detail: number, level: number): number => (level === 0 ? 1.6 - 1.2 * detail : 1.3 - 0.6 * detail)
+  const sC = (sigma[1] + sigma[2]) / 2
+  return Array.from({ length: NR_LEVELS }, (_, i) => {
+    const wY = i < 2 ? fine(d.luminanceDetail / 100, i) : 1 - 0.7 * (d.luminanceContrast / 100)
+    const wC = i < 2 ? fine(d.colorDetail / 100, i) : 0.3 + 1.4 * (d.smoothness / 100)
+    const tC = kC * sC * NR_GAIN_CHROMA[i] * wC
+    return [kY * sigma[0] * NR_GAIN[i] * wY, tC, tC]
+  })
+}
+
+/** Measured sigma (√ units) for one 8-bit step of noise around mid grey (tested on synthetic noise at 60, 128 and 200) */
+const NR_SIGMA_PER_STEP = { luma: 0.007, chroma: 0.0039 }
+
+/**
+ * Auto noise reduction: Luminance and Color from the noise sigma measured on a full-size patch
+ * (noiseSigma()). In 8-bit steps of noise: below 1.5 (luma) or 0.8 (chroma) the photo is clean and
+ * gets 0; Luminance reaches 60 at 12 steps, Color starts at about 15 and reaches 60 at 8 steps;
+ * both stop at 70. Rounded to 5. Calibrate on real photos (phase 5).
+ */
+export function autoDenoise(sigma: [number, number, number]): Pick<Detail, 'luminance' | 'color'> {
+  const luma = sigma[0] / NR_SIGMA_PER_STEP.luma
+  const chroma = (sigma[1] + sigma[2]) / 2 / NR_SIGMA_PER_STEP.chroma
+  const round5 = (v: number): number => Math.round(Math.min(70, Math.max(0, v)) / 5) * 5
+  return {
+    luminance: luma < 1.5 ? 0 : round5(((luma - 1.5) / 10.5) * 60),
+    color: chroma < 0.8 ? 0 : round5(10 + chroma * 6)
+  }
+}
 
 export const PASSES: PassDef[] = [
   {
@@ -450,6 +547,24 @@ void main() {
         uFromProPhoto: { kind: 'mat3', value: toGl(PROPHOTO_TO_SRGB) }
       }
     }
+  },
+  {
+    name: 'denoise',
+    frag: `${HEAD}
+uniform float uOn;
+uniform sampler2D uNr; // the denoised image in the stabilized opponent space (Y, C1, C2)
+void main() {
+  if (uOn < 0.5) {
+    outColor = vec4(texture(uInput, vUv).rgb, 1.0);
+    return;
+  }
+  vec3 o = texture(uNr, vUv).rgb;
+  float y = o.x * 0.57735027;
+  vec3 s = vec3(y + o.y * 0.70710678 + o.z * 0.40824829, y - o.z * 0.81649658, y - o.y * 0.70710678 + o.z * 0.40824829);
+  outColor = vec4(s * abs(s), 1.0);
+}`,
+    // On only when the noise texture was made in this render (it needs float targets)
+    uniforms: (p, ctx) => ({ uOn: f(ctx.denoised ? 1 : 0), uNr: { kind: 'runtime', name: 'denoise' } })
   },
   {
     name: 'tone',
@@ -843,6 +958,10 @@ export class EditPipeline {
   /** Edge-aware base layer: its programs and two small ping-pong targets */
   private basePrograms: { down: WebGLProgram; box: WebGLProgram; coef: WebGLProgram } | null = null
   private baseTargets: (Target & { width: number; height: number })[] = []
+  /** Noise reduction: its programs, three full-size targets, and the last noise measurement */
+  private nrPrograms: { split: WebGLProgram; smooth: WebGLProgram; shrink: WebGLProgram } | null = null
+  private nrTargets: Target[] = []
+  private noise: { key: string; sigma: [number, number, number] } | null = null
   /** RAW sources: a few thousand pixels (0–1) for matching a camera profile's exposure */
   private samples: Float32Array | null = null
   private exposures = new Map<string, number>()
@@ -1089,6 +1208,21 @@ export class EditPipeline {
     return image
   }
 
+  /**
+   * Noise sigma of Y, C1, C2 (√ units, see measureNoise()) of the loaded source, as it enters the
+   * denoise pass with these edits. For Auto noise reduction, on a full-size centre patch; null
+   * when the GPU has no float targets (then there is no noise reduction at all).
+   */
+  noiseSigma(params: EditParams): [number, number, number] | null {
+    if (!this.source || !this.floatTargets) return null
+    this.noise = null
+    // Any Luminance above 0 makes the denoise passes run, and they measure the noise first
+    this.renderOffscreen({ ...params, detail: { ...params.detail, luminance: Math.max(1, params.detail.luminance) } })
+    // renderOffscreen() set it (TypeScript still thinks it is null here)
+    const measured = this.noise as { sigma: [number, number, number] } | null
+    return measured?.sigma ?? null
+  }
+
   /** Largest texture side this GPU supports */
   get maxTextureSize(): number {
     return this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) as number
@@ -1107,7 +1241,8 @@ export class EditPipeline {
       baseline: this.baseline,
       raw: this.rawColor,
       camera: this.camera,
-      matchedExposure: (profile) => this.matchedExposure(profile)
+      matchedExposure: (profile) => this.matchedExposure(profile),
+      denoised: false
     }
     gl.viewport(0, 0, this.width, this.height)
     gl.bindVertexArray(this.vao)
@@ -1116,6 +1251,17 @@ export class EditPipeline {
     this.programs.forEach((p, i) => {
       if (opts.sampleBefore?.pass === p.def.name && i > 0) {
         this.sampled = this.readAround(this.targets[(i - 1) % 2].fbo, opts.sampleBefore.u, opts.sampleBefore.v)
+      }
+      // Noise reduction levels, from the image as it enters the denoise pass. Needs float targets
+      // (the chroma channels are signed); without them the pass leaves the photo as it is
+      if (p.def.name === 'denoise') {
+        this.runtime.delete('denoise')
+        ctx.denoised = denoiseOn(params.detail) && this.floatTargets
+        if (ctx.denoised) {
+          this.runtime.set('denoise', this.denoiseLayer(input, params, this.targets[i % 2]))
+          gl.bindVertexArray(this.vao)
+          gl.viewport(0, 0, this.width, this.height)
+        }
       }
       // The edge-aware base layer for Highlights / Shadows, from the image as it enters the tone pass
       if (p.def.name === 'tone') {
@@ -1179,6 +1325,8 @@ export class EditPipeline {
     if (this.blankTexture) gl.deleteTexture(this.blankTexture)
     this.blankTexture = null
     if (this.basePrograms) for (const prog of Object.values(this.basePrograms)) gl.deleteProgram(prog)
+    if (this.nrPrograms) for (const prog of Object.values(this.nrPrograms)) gl.deleteProgram(prog)
+    this.nrPrograms = null
     if (this.analysisProgram) gl.deleteProgram(this.analysisProgram)
     this.analysisProgram = null
     this.basePrograms = null
@@ -1323,6 +1471,8 @@ export class EditPipeline {
     }
     this.source = null
     this.targets = []
+    this.disposeNrTargets()
+    this.noise = null
   }
 
   /** A 1 × 1 texture for a sampler whose texture was not made in this render */
@@ -1393,6 +1543,120 @@ export class EditPipeline {
     return t1.texture
   }
 
+  /**
+   * Noise reduction levels: the image in the stabilized opponent space, split into NR_LEVELS
+   * edge-avoiding à-trous levels; each level's detail is soft-thresholded and what the threshold
+   * removes is taken off. Returns the result (Y, C1, C2) for the denoise pass. `scratch` is the
+   * main target the denoise pass writes to: free until then, so it holds every other step.
+   */
+  private denoiseLayer(input: WebGLTexture, params: EditParams, scratch: Target): WebGLTexture {
+    const { gl } = this
+    const programs = (this.nrPrograms ??= {
+      split: this.linkBase(NR_SPLIT),
+      smooth: this.linkBase(NR_SMOOTH),
+      shrink: this.linkBase(NR_SHRINK)
+    })
+    if (!this.nrTargets.length) {
+      for (let i = 0; i < 3; i++) {
+        const texture = this.texture()
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, this.width, this.height, 0, gl.RGBA, gl.HALF_FLOAT, null)
+        const fbo = gl.createFramebuffer()!
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0)
+        this.nrTargets.push({ texture, fbo })
+      }
+    }
+    // c: the smooth levels (ping-pong in x, y); acc: the result so far (ping-pong in z, scratch)
+    const [x, y, z] = this.nrTargets
+    gl.viewport(0, 0, this.width, this.height)
+    gl.bindVertexArray(this.vao)
+    const draw = (program: WebGLProgram, from: WebGLTexture, to: Target, set: (loc: (n: string) => WebGLUniformLocation | null) => void): void => {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, to.fbo)
+      gl.useProgram(program)
+      gl.activeTexture(gl.TEXTURE0)
+      gl.bindTexture(gl.TEXTURE_2D, from)
+      gl.uniform1i(gl.getUniformLocation(program, 'uInput'), 0)
+      set((n) => gl.getUniformLocation(program, n))
+      gl.drawArrays(gl.TRIANGLES, 0, 3)
+    }
+    draw(programs.split, input, x, () => {})
+    const sigma = this.measureNoise(x, params)
+    const [sY, sC1, sC2] = sigma.map((s) => Math.max(s, NR_MIN_SIGMA))
+    const sC = (sC1 + sC2) / 2
+    const rangeY = 1 / (2 * (NR_RANGE * sY) ** 2)
+    // Color Detail also stops at chroma edges (so colors do not bleed across them)
+    const rangeC = (params.detail.colorDetail / 100) / (2 * (2 * NR_RANGE * sC) ** 2)
+    const thresholds = denoiseThresholds(params.detail, sigma)
+    let fine = x
+    let coarse = y
+    let acc: Target = x
+    for (let level = 0; level < NR_LEVELS; level++) {
+      const step = 2 ** level
+      draw(programs.smooth, fine.texture, coarse, (loc) => {
+        gl.uniform2f(loc('uStep'), step / this.width, step / this.height)
+        gl.uniform2f(loc('uRange'), rangeY, rangeC)
+      })
+      const out = level % 2 === 0 ? z : scratch
+      const fineTex = fine.texture
+      const coarseTex = coarse.texture
+      draw(programs.shrink, acc.texture, out, (loc) => {
+        gl.activeTexture(gl.TEXTURE1)
+        gl.bindTexture(gl.TEXTURE_2D, fineTex)
+        gl.uniform1i(loc('uFine'), 1)
+        gl.activeTexture(gl.TEXTURE2)
+        gl.bindTexture(gl.TEXTURE_2D, coarseTex)
+        gl.uniform1i(loc('uCoarse'), 2)
+        gl.uniform3f(loc('uThreshold'), ...thresholds[level])
+      })
+      acc = out
+      ;[fine, coarse] = [coarse, fine]
+    }
+    // NR_LEVELS is odd, so the last level wrote to z (scratch is the denoise pass's own target)
+    return z.texture
+  }
+
+  /**
+   * Noise sigma of Y, C1, C2 (√ units) in a centre patch of the stabilized image: median absolute
+   * diagonal (Haar HH) detail / 0.6745, which edges and texture barely change. Reading pixels back
+   * waits for the GPU, so the result is kept until something before the denoise pass changes.
+   */
+  private measureNoise(stabilized: Target, p: EditParams): [number, number, number] {
+    const key = JSON.stringify([p.negative, p.profile.camera, p.whiteBalance, p.tone.exposure])
+    if (this.noise?.key === key) return this.noise.sigma
+    const { gl } = this
+    const w = Math.min(NR_PATCH, this.width) & ~1
+    const h = Math.min(NR_PATCH, this.height) & ~1
+    let sigma: [number, number, number] = [0, 0, 0]
+    if (w >= 2 && h >= 2) {
+      const px = new Float32Array(w * h * 4)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, stabilized.fbo)
+      gl.readPixels((this.width - w) >> 1, (this.height - h) >> 1, w, h, gl.RGBA, gl.FLOAT, px)
+      const n = (w / 2) * (h / 2)
+      sigma = [0, 1, 2].map((c) => {
+        const hh = new Float32Array(n)
+        let k = 0
+        for (let yy = 0; yy < h; yy += 2)
+          for (let xx = 0; xx < w; xx += 2) {
+            const at = (yy * w + xx) * 4 + c
+            hh[k++] = Math.abs(px[at] - px[at + 4] - px[at + w * 4] + px[at + w * 4 + 4]) / 2
+          }
+        hh.sort()
+        return hh[n >> 1] / 0.6745
+      }) as [number, number, number]
+    }
+    this.noise = { key, sigma }
+    return sigma
+  }
+
+  private disposeNrTargets(): void {
+    const { gl } = this
+    for (const t of this.nrTargets) {
+      gl.deleteFramebuffer(t.fbo)
+      gl.deleteTexture(t.texture)
+    }
+    this.nrTargets = []
+  }
+
   private linkBase(frag: string): WebGLProgram {
     const { gl } = this
     const shader = (type: number, src: string): WebGLShader => {
@@ -1437,7 +1701,7 @@ export class EditPipeline {
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
       throw new Error(`Pass "${def.name}" does not link: ${gl.getProgramInfoLog(program)}`)
     }
-    const names = Object.keys(def.uniforms(defaultParams(), { width: 1, height: 1, fullFrame: false, outWidth: 1, outHeight: 1, preview: null, baseline: 0, raw: null, camera: '', matchedExposure: () => 0 }))
+    const names = Object.keys(def.uniforms(defaultParams(), { width: 1, height: 1, fullFrame: false, outWidth: 1, outHeight: 1, preview: null, baseline: 0, raw: null, camera: '', matchedExposure: () => 0, denoised: false }))
     return {
       def,
       program,

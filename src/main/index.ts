@@ -6,7 +6,7 @@ import { allowRoot, assertAllowed } from './access'
 import { kindOfFile } from './formats'
 import { getEditedFull, getEditedThumb } from './edited'
 import { allowExportFolder, exportPhoto, wasExported } from './export'
-import { getFullSource, getMeta, getPreview, getProxy, getThumb } from './images'
+import { getCentrePatch, getFullSource, getMeta, getPreview, getProxy, getThumb } from './images'
 import { locatePhotos, photoGeo, readTracks, setLocations } from './geo'
 import { searchPlaces } from './places'
 import { deleteLocation, listLocations, saveLocation } from './locations'
@@ -19,12 +19,13 @@ import { applyPresetToFiles, deletePreset, importPresets, listPresets, presetsDi
 import { loadSettings, saveSettings } from './settings'
 import { profilesFor, readProfile } from './cameraProfiles'
 import { importLuts, listLuts, lutsDir, readLut } from './luts'
-import { decodeRaw, encodeLinear, rawBusy, stopRaw } from './raw'
+import { centrePatch, decodeRaw, encodeLinear, rawBusy, stopRaw } from './raw'
 import { registerRenderWorker } from './renderWorker'
 import { registerTileProtocol, TILE_SCHEME } from './tiles'
 import { loadEdit, saveEdit } from './sidecar'
 import { loadRoll, saveRoll } from './roll'
 import type { FolderListing } from '../shared/types'
+import { NOISE_PATCH_EDGE } from '../shared/edits'
 
 const MAX_RECENT = 10
 
@@ -174,6 +175,15 @@ function registerPhotoProtocol(): void {
         const body = encodeLinear(await decodeRaw(file, size, { temperature: num('temp'), tint: num('tint') }))
         return new Response(new Uint8Array(body.buffer, body.byteOffset, body.byteLength), {
           headers: { 'Content-Type': 'application/octet-stream', 'Access-Control-Allow-Origin': '*' }
+        })
+      }
+
+      // A full-size square from the middle (Auto noise reduction): RAW as a linear decode, else PNG
+      if (url.hostname === 'patch') {
+        const body =
+          kind === 'raw' ? encodeLinear(centrePatch(await decodeRaw(file, 'full'), NOISE_PATCH_EDGE)) : await getCentrePatch(file, NOISE_PATCH_EDGE)
+        return new Response(new Uint8Array(body.buffer, body.byteOffset, body.byteLength), {
+          headers: { 'Content-Type': kind === 'raw' ? 'application/octet-stream' : 'image/png', 'Access-Control-Allow-Origin': '*' }
         })
       }
 

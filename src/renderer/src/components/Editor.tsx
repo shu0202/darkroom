@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CAMERA_PROFILES, dcpName, defaultEffects, defaultParams, MIX_RANGES, sameParams, type CameraProfile, type MixRange, type EditParams } from '../../../shared/edits'
+import { CAMERA_PROFILES, dcpName, defaultDetail, defaultEffects, defaultParams, MIX_RANGES, sameParams, type CameraProfile, type MixRange, type EditParams } from '../../../shared/edits'
 import { applyPreset, type Preset } from '../../../shared/presets'
 import type { MediaEntry } from '../../../shared/types'
-import { originalThumbUrl, proxyUrl, rawUrl } from '../lib/format'
+import { originalThumbUrl, patchUrl, proxyUrl, rawUrl } from '../lib/format'
 import ColorGrading from './ColorGrading'
 import ColorMixer from './ColorMixer'
 import PointColor from './PointColor'
@@ -16,7 +16,7 @@ import RollSheet from './RollSheet'
 import HistoryPanel, { type Snapshot } from './HistoryPanel'
 import PresetPanel from './PresetPanel'
 import { fitAspect, flipGeometry, frameSize, outputToSource, rotateGeometry } from '../lib/gl/geometry'
-import { EditPipeline, type Histogram, type RangePreview } from '../lib/gl/pipeline'
+import { autoDenoise, EditPipeline, type Histogram, type RangePreview } from '../lib/gl/pipeline'
 import { mixWeights } from '../lib/mixer'
 import { setHistoryHandler } from '../lib/history'
 import { useEdits, type SaveStatus } from '../lib/useEdits'
@@ -24,7 +24,7 @@ import { applyPresetAmount, errorText, usePresets } from '../lib/presets'
 import { loadLut, useLuts } from '../lib/luts'
 import { loadCameraProfile, useCameraProfiles } from '../lib/cameraProfiles'
 import { usePresetThumbs } from '../lib/presetThumbs'
-import { isLinear, loadLinear, sourceSize, type EditSource } from '../lib/gl/source'
+import { isLinear, loadLinear, loadSource, sourceSize, type EditSource } from '../lib/gl/source'
 import { usePanZoom } from '../lib/zoom'
 import { stockFor } from '../lib/stocks'
 import { cssOfScan } from '../lib/negative'
@@ -113,7 +113,7 @@ const TOOLS: { id: Tool; label: string; key: string; icon: React.ReactNode }[] =
 ]
 
 /** Groups the Edit tool holds; a dot on its rail button shows when any of them is changed */
-const EDIT_GROUPS = ['profile', 'whiteBalance', 'tone', 'light', 'curves', 'color', 'colorMixer', 'pointColor', 'colorBalance', 'effects'] as const
+const EDIT_GROUPS = ['profile', 'whiteBalance', 'tone', 'light', 'curves', 'color', 'colorMixer', 'pointColor', 'colorBalance', 'effects', 'detail'] as const
 
 const isTyping = (el: Element | null): boolean =>
   el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement || (el instanceof HTMLInputElement && el.type !== 'range' && el.type !== 'checkbox')
@@ -172,6 +172,13 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
   const [panel, setPanel] = useState<HTMLElement | null>(null)
   const edits = useEdits(file.path, (edited) => onSaved(file.path, edited))
   const { params, set, commit, undo, redo, flush } = edits
+  // The newest edits, for work that ends later (Auto noise reduction waits for a full-size decode)
+  const paramsRef = useRef(params)
+  paramsRef.current = params
+  const pathRef = useRef(file.path)
+  pathRef.current = file.path
+  const [denoiseBusy, setDenoiseBusy] = useState(false)
+  const [denoiseError, setDenoiseError] = useState<string | null>(null)
   const src = proxyUrl(file)
   const dir = file.path.slice(0, Math.max(file.path.lastIndexOf('/'), file.path.lastIndexOf('\\')))
   const stock = stockFor(labels)
@@ -502,6 +509,35 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
       onReset={() => commit({ ...params, [group]: { ...params[group], [key]: 0 } })}
     />
   )
+
+  /**
+   * Auto noise reduction: measures the noise on a full-size square from the middle of the photo
+   * (the proxy has too little noise to judge), with the edits that come before the denoise pass,
+   * and sets Luminance and Color from it. A RAW file needs its full-size decode, which can take a few seconds.
+   */
+  const autoNoise = async (): Promise<void> => {
+    const path = file.path
+    setDenoiseBusy(true)
+    setDenoiseError(null)
+    let pipeline: EditPipeline | null = null
+    try {
+      const patch = await loadSource(patchUrl(file))
+      pipeline = new EditPipeline(document.createElement('canvas'))
+      pipeline.setSource(patch)
+      const sigma = pipeline.noiseSigma(paramsRef.current)
+      if (!sigma) throw new Error('This computer’s GPU cannot run noise reduction.')
+      // Another photo opened while this one was measured
+      if (pathRef.current !== path) return
+      const now = paramsRef.current
+      commit({ ...now, detail: { ...now.detail, ...autoDenoise(sigma) } }, 'Auto Noise Reduction')
+    } catch (err) {
+      console.error('Auto noise reduction failed:', err)
+      setDenoiseError(err instanceof Error ? err.message : String(err))
+    } finally {
+      pipeline?.dispose()
+      setDenoiseBusy(false)
+    }
+  }
 
   // Stable, so the export dialog takes its preview once
   const capturePreview = useCallback(() => captureThumb(canvasRef.current, 640), [])
@@ -875,7 +911,7 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
 
           {tool === 'edit' && (
             <>
-              {/* Grouped like Lightroom's Edit panel: Profile, Light, Color, Effects (Detail and Optics later); geometry is in the Crop tool */}
+              {/* Grouped like Lightroom's Edit panel: Profile, Light, Color, Effects, Detail (Optics later); geometry is in the Crop tool */}
               <Section title="Profile" onReset={isDefaultGroup('profile') ? undefined : () => resetGroup('profile')}>
                 {file.kind === 'raw' && (
                   <label
@@ -1132,6 +1168,48 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
                         />
                       ))}
                     </div>
+                  )
+                })}
+              </Section>
+
+              {/* Lightroom's Detail panel, Noise Reduction part: each Detail / Contrast / Smoothness works only while its main slider is above 0 */}
+              <Section title="Detail" onReset={isDefaultGroup('detail') ? undefined : () => resetGroup('detail')}>
+                <div className="wheel-head effect-head">
+                  Noise Reduction
+                  <button
+                    className="link small"
+                    onClick={() => void autoNoise()}
+                    disabled={denoiseBusy}
+                    title="Set Luminance and Color from the noise measured in the middle of the full-size photo"
+                  >
+                    {denoiseBusy ? 'Measuring…' : 'Auto'}
+                  </button>
+                </div>
+                {denoiseError && <p className="muted small point-hint">{denoiseError}</p>}
+                {(
+                  [
+                    ['luminance', 'Luminance', null, 'Removes grain (luminance noise)'],
+                    ['luminanceDetail', 'Detail', 'luminance', 'Higher keeps more fine detail, and some noise'],
+                    ['luminanceContrast', 'Contrast', 'luminance', 'Higher keeps more contrast in larger shapes; can leave blotches'],
+                    ['color', 'Color', null, 'Removes color speckles (color noise)'],
+                    ['colorDetail', 'Detail', 'color', 'Higher keeps thin color edges; lower can make colors bleed'],
+                    ['smoothness', 'Smoothness', 'color', 'Higher also removes large, soft color blotches']
+                  ] as const
+                ).map(([key, label, main, title]) => {
+                  const withValue = (v: number): EditParams => ({ ...params, detail: { ...params.detail, [key]: v } })
+                  return (
+                    <Slider
+                      key={key}
+                      label={label}
+                      title={title}
+                      value={params.detail[key]}
+                      min={0}
+                      max={100}
+                      disabled={main !== null && params.detail[main] === 0}
+                      onChange={(v) => set(withValue(v))}
+                      onCommit={() => commit()}
+                      onReset={() => commit(withValue(defaultDetail()[key]))}
+                    />
                   )
                 })}
               </Section>

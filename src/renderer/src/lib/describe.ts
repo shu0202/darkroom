@@ -42,6 +42,17 @@ const NAMES: Record<EditGroup, { name: string; keys: Record<string, string> }> =
   },
   pointColor: { name: 'Point Color', keys: { points: 'Point Color' } },
   effects: { name: 'Effects', keys: { grain: 'Grain', vignette: 'Vignette' } },
+  detail: {
+    name: 'Noise Reduction',
+    keys: {
+      luminance: 'Luminance Noise',
+      luminanceDetail: 'Luminance Detail',
+      luminanceContrast: 'Luminance Contrast',
+      color: 'Color Noise',
+      colorDetail: 'Color Detail',
+      smoothness: 'Color Smoothness'
+    }
+  },
   colorBalance: {
     name: 'Color Grading',
     keys: {

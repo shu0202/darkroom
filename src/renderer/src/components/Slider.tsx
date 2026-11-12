@@ -11,6 +11,8 @@ export interface SliderProps {
   gradient?: string
   /** Tooltip, when the label alone does not say what the slider changes */
   title?: string
+  /** Greyed out and not draggable (for example Detail while its Luminance is 0) */
+  disabled?: boolean
   onChange(v: number): void
   onCommit(): void
   onReset(): void
@@ -27,6 +29,7 @@ export default function Slider({
   track,
   gradient,
   title,
+  disabled,
   onChange,
   onCommit,
   onReset
@@ -40,7 +43,7 @@ export default function Slider({
   const fill = { '--lo': lo === 0 ? -1 : lo, '--hi': Math.max(zero, pos) } as React.CSSProperties
   const style = gradient ? ({ '--track': gradient } as React.CSSProperties) : track ? undefined : fill
   return (
-    <label className="slider" onDoubleClick={onReset} title={title}>
+    <label className={disabled ? 'slider disabled' : 'slider'} onDoubleClick={disabled ? undefined : onReset} title={title}>
       <span className="slider-row">
         <span>{label}</span>
         <span className="slider-value">{format ? format(value) : Math.round(value)}</span>
@@ -53,6 +56,7 @@ export default function Slider({
         max={max}
         step={step}
         value={value}
+        disabled={disabled}
         onChange={(e) => onChange(Number(e.target.value))}
         onPointerUp={onCommit}
         onKeyUp={onCommit}
