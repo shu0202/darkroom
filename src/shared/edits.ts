@@ -1,3 +1,6 @@
+import { defaultMasks, normalizeMasks, type Masks } from './masks'
+import { defaultNegative, normalizeNegative, type Negative } from './negative'
+
 /**
  * Non-destructive edit parameters. Saved as JSON next to the photo (`<photo>.edit.json`).
  * Groups match preset groups, so a preset can copy one group as a whole.
@@ -119,6 +122,25 @@ export interface Effects {
   }
 }
 
+/**
+ * Detail panel: classic noise reduction (Lightroom's Noise Reduction sliders, same names and
+ * defaults except Color, which Lightroom sets to 25 for RAW files). Off while Luminance and Color are 0.
+ */
+export interface Detail {
+  /** 0 … 100: luminance (grain) noise reduction */
+  luminance: number
+  /** 0 … 100, default 50: higher keeps more fine detail (and some noise) */
+  luminanceDetail: number
+  /** 0 … 100, default 0: higher keeps more local contrast in larger shapes */
+  luminanceContrast: number
+  /** 0 … 100: color noise reduction */
+  color: number
+  /** 0 … 100, default 50: higher keeps thin color edges (less color bleed, some speckles stay) */
+  colorDetail: number
+  /** 0 … 100, default 50: higher also removes large, soft color blotches (mottling) */
+  smoothness: number
+}
+
 /** Base look for RAW files, like Lightroom's Adobe Color / Adobe Neutral; other photos already have one */
 export const CAMERA_PROFILES = ['color', 'neutral', 'linear'] as const
 /**
@@ -141,6 +163,8 @@ export interface Profile {
 }
 
 export interface EditParams {
+  /** Film negative conversion: the first step, before everything else (src/shared/negative.ts) */
+  negative: Negative
   profile: Profile
   geometry: Geometry
   whiteBalance: {
@@ -176,6 +200,9 @@ export interface EditParams {
   colorMixer: Record<MixRange, MixAdjust>
   pointColor: { points: PointColor[] }
   effects: Effects
+  detail: Detail
+  /** Local adjustments (src/shared/masks.ts) */
+  masks: Masks
 }
 
 export type EditGroup = keyof EditParams
@@ -184,7 +211,32 @@ export interface EditDocument {
   version: number
   app: 'darkroom'
   updatedAt: string
-  params: EditParams
+  /** Left out when the photo has no edits and the sidecar only holds a location */
+  params?: EditParams
+  /**
+   * A location set in the Map view; it overrides the photo's EXIF GPS. `null` hides the EXIF
+   * location; no field means the EXIF location (if any) is used. Not an edit: it is not part of
+   * `params`, so presets, history and the render cache never see it.
+   */
+  location?: GeoLocation | null
+}
+
+export interface GeoLocation {
+  /** Degrees, −90 … +90 */
+  lat: number
+  /** Degrees, −180 … +180 */
+  lon: number
+}
+
+/** A sidecar's `location` field: a valid location, null (hidden), or undefined (none) */
+export function normalizeLocation(raw: unknown): GeoLocation | null | undefined {
+  if (raw === null) return null
+  if (!raw || typeof raw !== 'object') return undefined
+  const { lat, lon } = raw as { lat?: unknown; lon?: unknown }
+  if (typeof lat !== 'number' || typeof lon !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lon)) return undefined
+  // The map can wrap around the world; keep longitudes in −180 … +180
+  const wrapped = Math.abs(lon) <= 180 ? lon : ((((lon + 180) % 360) + 360) % 360) - 180
+  return { lat: Math.max(-90, Math.min(90, lat)), lon: wrapped }
 }
 
 const wheel = (): ColorWheel => ({ hue: 0, amount: 0, luminance: 0 })
@@ -224,9 +276,25 @@ export const defaultEffects = (): Effects => ({
   vignette: { amount: 0, midpoint: 50, feather: 50, roundness: 0 }
 })
 
+export const defaultDetail = (): Detail => ({
+  luminance: 0,
+  luminanceDetail: 50,
+  luminanceContrast: 0,
+  color: 0,
+  colorDetail: 50,
+  smoothness: 50
+})
+
+/** Side of the full-size centre patch that Auto noise reduction measures the photo's noise on */
+export const NOISE_PATCH_EDGE = 512
+
+/** True when the noise reduction passes run */
+export const denoiseOn = (d: Detail): boolean => d.luminance > 0 || d.color > 0
+
 export const defaultProfile = (): Profile => ({ camera: 'color', lut: null, lutAmount: 100 })
 
 export const defaultParams = (): EditParams => ({
+  negative: defaultNegative(),
   profile: defaultProfile(),
   geometry: defaultGeometry(),
   whiteBalance: { temperature: 0, tint: 0 },
@@ -237,7 +305,9 @@ export const defaultParams = (): EditParams => ({
   light: { highlights: 0, shadows: 0, whites: 0, blacks: 0 },
   colorMixer: mixer(),
   pointColor: { points: [] },
-  effects: defaultEffects()
+  effects: defaultEffects(),
+  detail: defaultDetail(),
+  masks: defaultMasks()
 })
 
 const clamp = (v: unknown, min: number, max: number, fallback: number): number =>
@@ -303,7 +373,9 @@ export function normalizeParams(raw: unknown): EditParams {
   const grain = obj(fx.grain)
   const vig = obj(fx.vignette)
   const prof = obj(p.profile)
+  const det = obj(p.detail)
   return {
+    negative: normalizeNegative(p.negative),
     profile: {
       camera:
         (CAMERA_PROFILES as readonly unknown[]).includes(prof.camera) ||
@@ -374,7 +446,16 @@ export function normalizeParams(raw: unknown): EditParams {
         feather: clamp(vig.feather, 0, 100, 50),
         roundness: clamp(vig.roundness, -100, 100, 0)
       }
-    }
+    },
+    detail: {
+      luminance: clamp(det.luminance, 0, 100, 0),
+      luminanceDetail: clamp(det.luminanceDetail, 0, 100, 50),
+      luminanceContrast: clamp(det.luminanceContrast, 0, 100, 0),
+      color: clamp(det.color, 0, 100, 0),
+      colorDetail: clamp(det.colorDetail, 0, 100, 50),
+      smoothness: clamp(det.smoothness, 0, 100, 50)
+    },
+    masks: normalizeMasks(p.masks)
   }
 }
 

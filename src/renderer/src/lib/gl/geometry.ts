@@ -160,3 +160,27 @@ export function outputToSource(srcW: number, srcH: number, g: Geometry, tx: numb
   const q = g.rotate
   return (q === 0 ? o : q === 1 ? [o[1], 1 - o[0]] : q === 2 ? [1 - o[0], 1 - o[1]] : [1 - o[1], o[0]]) as [number, number]
 }
+
+const invert3 = (m: Mat3): Mat3 => {
+  const [a, b, c, d, e, f, g, h, i] = m
+  const A = e * i - f * h
+  const B = -(d * i - f * g)
+  const C = d * h - e * g
+  const det = a * A + b * B + c * C || 1e-12
+  return [A / det, -(b * i - c * h) / det, (b * f - c * e) / det, B / det, (a * i - c * g) / det, -(a * f - c * d) / det, C / det, -(a * h - b * g) / det, (a * e - b * d) / det]
+}
+
+/**
+ * Where a source point (0–1, origin top left) shows in the rendered result: the inverse of
+ * outputToSource, for drawing mask handles on the photo. May be outside 0–1 (cropped away).
+ */
+export function sourceToOutput(srcW: number, srcH: number, g: Geometry, u: number, v: number, fullFrame = false): [number, number] {
+  const [fw, fh] = frameSize(srcW, srcH, g.rotate)
+  const c = fullFrame ? fullCrop() : g.crop
+  const q = g.rotate
+  const o: [number, number] = q === 0 ? [u, v] : q === 1 ? [1 - v, u] : q === 2 ? [1 - u, 1 - v] : [v, 1 - u]
+  if (g.flipH) o[0] = 1 - o[0]
+  if (g.flipV) o[1] = 1 - o[1]
+  const [x, y, w] = apply(invert3(warpMatrix(fw, fh, g)), (o[0] - 0.5) * fw, (o[1] - 0.5) * fh)
+  return [(x / w / fw + 0.5 - c.x) / c.w, (y / w / fh + 0.5 - c.y) / c.h]
+}

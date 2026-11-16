@@ -1,6 +1,7 @@
-import type { EditGroup, EditParams } from './edits'
+import type { EditGroup, EditParams, GeoLocation } from './edits'
 import type { CameraProfileData } from './dcp'
 import type { Preset } from './presets'
+import type { RollSettings } from './negative'
 
 // 'native' = Chromium decodes it directly; 'tiff' and 'raw' go through the main process
 export type MediaKind = 'native' | 'tiff' | 'raw'
@@ -21,6 +22,8 @@ export interface MediaEntry {
   edited?: boolean
   /** When the edits last changed (ms); part of thumbnail and preview URLs, so they reload after an edit */
   editedAt?: number
+  /** Location set in the Map view (sidecar); null hides the EXIF location. Absent: none set */
+  location?: GeoLocation | null
   mtimeMs: number
 }
 
@@ -46,6 +49,81 @@ export interface PhotoMeta {
   fNumber?: number
   focalLength?: number
   takenAt?: string
+}
+
+/** A photo for the Map view: its location from EXIF GPS, when it has one */
+export interface GeoPhoto {
+  file: MediaEntry
+  /** Where the photo shows on the map: the sidecar's location if it has one, else EXIF GPS */
+  lat?: number
+  lon?: number
+  /** The location from the photo's own EXIF GPS */
+  exif?: GeoLocation
+  /** DateTimeOriginal, ISO 8601 */
+  takenAt?: string
+  /** DateTimeOriginal as the camera's clock showed it, "YYYY-MM-DDTHH:mm:ss" with no time zone */
+  wallTime?: string
+  /** The camera's time zone (OffsetTimeOriginal) in minutes east of UTC, when it wrote one */
+  tzOffset?: number
+}
+
+/** A photo's location for the Viewer */
+export interface PhotoGeo {
+  location: GeoLocation | null
+  /** 'exif' = the photo's own GPS; 'manual' = set in the Map view (sidecar); null = none */
+  source: 'exif' | 'manual' | null
+  /** The photo's own GPS, also when a sidecar location replaces or hides it */
+  exif: GeoLocation | null
+}
+
+/** A named circle on the Map view */
+export interface SavedLocation {
+  id: string
+  name: string
+  lat: number
+  lon: number
+  /** Metres */
+  radius: number
+  /** Photos taken inside never get GPS data in exports */
+  private: boolean
+}
+
+/** A GPX file read for the Map view */
+export interface TrackFile {
+  name: string
+  text: string
+}
+
+/** A result of the Map view's place search */
+export interface Place {
+  name: string
+  /** The rest of the address, for example "Portugal" */
+  detail: string
+  lat: number
+  lon: number
+  /** [south, west, north, east] in degrees */
+  bounds?: [number, number, number, number]
+}
+
+/** The Map view's tile server and place search service */
+export interface MapServices {
+  /** https URL template with {z}, {x} and {y} */
+  tileUrl: string
+  /** https URL of a Nominatim-compatible /search endpoint */
+  searchUrl: string
+}
+
+export interface MapServicesInfo extends MapServices {
+  /** The tile:// host for tileUrl: tile://<tileKey>/<z>/<x>/<y>.png */
+  tileKey: string
+  /** The OpenStreetMap services */
+  defaults: MapServices
+}
+
+/** A location change for one photo: a location, null (no location), or undefined (back to EXIF GPS) */
+export interface LocationChange {
+  path: string
+  location: GeoLocation | null | undefined
 }
 
 /** View → Zoom In / Zoom Out / Actual Size / Zoom to Fit */
@@ -99,8 +177,10 @@ export interface ExportOptions {
   longEdge: number | null
   /** Folder to write to, or null for an "Exports" folder next to the photo */
   folder: string | null
-  /** Copy the camera data (EXIF: camera, lens, date, exposure; never the location) */
+  /** Copy the camera data (EXIF: camera, lens, date, exposure) */
   metadata: boolean
+  /** Write the photo's location (GPS), unless it is inside a private saved location. Not for PDF. */
+  location: boolean
   /** A fixed canvas: the whole photo is centred on it, the space around it is white. Replaces longEdge. */
   template: ExportTemplate
 }
@@ -124,6 +204,25 @@ export interface DarkroomApi {
   listFolder(path: string): Promise<FolderListing>
   restoreLastFolder(): Promise<FolderListing | null>
   getMeta(path: string): Promise<PhotoMeta | null>
+  /** The photos of a folder (and its subfolders, if asked) with their GPS location */
+  locatePhotos(path: string, subfolders: boolean): Promise<GeoPhoto[]>
+  /** Saves locations in the photos' sidecars (the photo files never change) */
+  setLocations(changes: LocationChange[]): Promise<void>
+  /** A photo's location and where it comes from */
+  photoGeo(path: string): Promise<PhotoGeo>
+  /** The saved locations of the Map view */
+  listLocations(): Promise<SavedLocation[]>
+  /** Adds a saved location, or replaces the one with the same id; returns the new list */
+  saveLocation(location: SavedLocation): Promise<SavedLocation[]>
+  deleteLocation(id: string): Promise<SavedLocation[]>
+  /** Picks GPX files in a dialog and returns their text; null when cancelled */
+  openTracks(): Promise<{ files: TrackFile[]; skipped: string[] } | null>
+  /** Places that match a search text (OpenStreetMap Nominatim or the search URL set), best first */
+  searchPlaces(query: string): Promise<Place[]>
+  /** The map tile server and place search service in use */
+  getMapServices(): Promise<MapServicesInfo>
+  /** Saves new map services (null = OpenStreetMap). Rejects when a URL is not https or not valid. */
+  setMapServices(services: MapServices | null): Promise<MapServicesInfo>
   /** Replaces the labels of a folder. Returns the labels as saved (trimmed, without duplicates). */
   setLabels(path: string, labels: string[]): Promise<string[]>
   /** Every label in use on any folder */
@@ -132,8 +231,12 @@ export interface DarkroomApi {
   moveFiles(files: string[], dest: string): Promise<MoveResult>
   /** The photo's sidecar edits, or null when it has none */
   loadEdit(path: string): Promise<EditParams | null>
-  /** Saves the photo's sidecar edits. Default parameters remove the sidecar. Returns true when a sidecar exists. */
+  /** Saves the photo's sidecar edits; a location in the sidecar stays. Returns true when the photo has edits. */
   saveEdit(path: string, params: EditParams): Promise<boolean>
+  /** The roll settings of a folder (film base and levels shared by its frames), or null */
+  loadRoll(dir: string): Promise<RollSettings | null>
+  /** Saves a folder's roll settings; null removes them. Returns what was saved. */
+  saveRoll(dir: string, roll: RollSettings | null): Promise<RollSettings | null>
   /** Renders the photo with its saved edits and writes the file. Returns the path of the new file. */
   exportPhoto(path: string, options: ExportOptions): Promise<string>
   /** Progress of running exports. Returns an unsubscribe function. */
@@ -158,11 +261,19 @@ export interface DarkroomApi {
   /** Every preset in the presets folder, by name */
   listPresets(): Promise<Preset[]>
   /** Saves the chosen groups of `params` as a preset; a preset with the same name is replaced */
-  savePreset(name: string, groups: EditGroup[], params: EditParams): Promise<Preset>
+  savePreset(name: string, groups: EditGroup[], params: EditParams, group?: string | null): Promise<Preset>
   renamePreset(id: string, name: string): Promise<Preset>
+  setPresetFavorite(id: string, favorite: boolean): Promise<Preset>
+  /** Moves a preset to another group; null or '' = no group */
+  setPresetGroup(id: string, group: string | null): Promise<Preset>
+  /** Renames a group: every preset in it moves to the new name */
+  renamePresetGroup(from: string, to: string): Promise<void>
   deletePreset(id: string): Promise<void>
-  /** Picks preset files in a dialog and copies them into the presets folder; null when cancelled */
-  importPresets(): Promise<{ imported: number; skipped: number } | null>
+  /**
+   * Picks preset files or folders in a dialog (Darkroom .json, Lightroom / Camera Raw .xmp and
+   * .lrtemplate) and copies them into the presets folder; null when cancelled
+   */
+  importPresets(): Promise<PresetImport | null>
   /** Opens the presets folder in Finder / Explorer */
   revealPresets(): Promise<void>
   /** Applies a preset to the saved edits of each photo, at `amount` percent (0–200, default 100) */
@@ -197,6 +308,15 @@ export interface LutInfo {
   name: string
   /** Points per side */
   size: number
+}
+
+/** The result of a preset import */
+export interface PresetImport {
+  imported: number
+  /** Files that were not imported: "file name: reason" */
+  failed: string[]
+  /** Lightroom settings that Darkroom does not have, with the number of presets that used them */
+  left: Record<string, number>
 }
 
 /** One photo a preset was applied to, with its edits from before (null = it had none) */

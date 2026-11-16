@@ -66,7 +66,7 @@ Estimate: 1–2 weeks.
   - [x] Four sliders, −100 … +100, in the Light section after Contrast
   - [x] Global for now: smooth luminance weights per range (no blur), in the `tone` pass after exposure / contrast; Whites / Blacks move the end points, Highlights / Shadows bend the upper / lower range
   - [x] Scale all channels by the same factor, so hues do not shift (as contrast does now); tested monotonic with all four at ±100
-  - Next: phase 4 replaces the Highlights / Shadows weights with the edge-aware filter (its first item); the sliders and sidecar values stay the same
+  - [x] Phase 4 made Highlights / Shadows edge-aware (see phase 4); the sliders and sidecar values stayed the same
 - [x] **Color mixer (HSL)** (high priority)
   - [x] 8 color ranges: red, orange, yellow, green, aqua, blue, purple, magenta
   - [x] Hue, Saturation and Luminance per range, −100 … +100 (now shown as color circles, see below)
@@ -154,22 +154,88 @@ Estimate: about 1 week.
 
 Estimate: 3–6 weeks.
 
-- [ ] Shadows / highlights with an edge-aware filter (guided or bilateral) to prevent halos (upgrades the global phase 2 sliders; see [light-sliders.md](light-sliders.md) for methods and rules)
-- [ ] **Film negative conversion** (like Negative Lab Pro). Estimate: 1–2 weeks. Best on RAW camera scans (needs phase 3 linear data).
-  - [ ] Film type: color negative, B&W negative, slide (positive)
-  - [ ] Film base: click the clear film border (or auto-detect it) to sample the orange mask; divide it out per channel
-  - [ ] Inversion in linear light, per channel, then auto black / white points per channel (with clipping control)
-  - [ ] Ignore the frame border and sprocket holes when the app measures levels (crop or an analysis area)
-  - [ ] Tone profiles: neutral, lab-scanner styles (Frontier-like, Noritsu-like), linear for flat output
-  - [ ] Color controls after inversion: temperature / tint, and shadow / highlight color
-  - [ ] Roll sync: one film base and one set of levels for all frames of a roll (a folder), so colors match frame to frame
-  - [ ] Film stock label (`Portra 400`, `Vision3 500T`, …) picks a starting profile
-  - [ ] Runs as the first pass of the pipeline, before white balance and tone, so all other tools work on the positive image
-  - [ ] Sidecar group `negative` (type, base color, levels, profile); roll settings in a per-folder file
-- [ ] Masks: brush, linear gradient, radial gradient
-- [ ] Each mask has its own set of adjustments
-- [ ] Lightroom `.xmp` / `.lrtemplate` preset import (approximate mapping): after masks, so presets with Clarity, Texture, Dehaze and masks lose less
-  - [ ] Preset groups (an imported pack keeps its group name), favorites and search, for large preset collections
+- [x] Shadows / highlights with an edge-aware filter (upgrades the global phase 2 sliders; see [light-sliders.md](light-sliders.md))
+  - [x] Fast guided filter (He & Sun 2015), self-guided, on log2 luminance: computed on a fixed 512 px grid (`BASE_EDGE`) with box filters (radius 3 % of the long edge, edge threshold eps 0.4 in log2² units), then rebuilt at full size in the `tone` pass as a × log2(pixel) + b, so edges stay sharp (`baseLayer()` in `pipeline.ts`)
+  - [x] The Highlights / Shadows curve changes the base only; the pixel gets the same change as one gain (detail kept, hues kept). Contrast, Brightness, Whites and Blacks stay global. The passes run only when Highlights or Shadows is not 0
+  - [x] Tested: flat areas give exactly the old global result; no halo next to a dark tower against a bright sky (0.4 / 255); on a real photo the midtones keep 15–25 % more detail than the global curve (Shadows +100: almost the original detail); editor ↔ full-size export differ no more than without it; 120 fps while dragging; a 24 MP export takes as long as before
+- [x] **Film negative conversion** (like Negative Lab Pro): the **Develop** tool (**D**), first in the tool rail (`src/shared/negative.ts`, `NegativePanel.tsx`, `RollSheet.tsx`, `src/main/roll.ts`)
+  - [x] Film type: color negative, B&W negative, slide (positive)
+  - [x] Film base: eyedropper button (with a loupe, 9 × 9 px average, warns when the area is not even) or **Auto**: the most common colour among the brightest film pixels in the outer 12 % of the scan; plain light through holes (near the light level in every channel, about neutral) and black are left out
+  - [x] Inversion in log space per channel (density above the base), auto black / white points per channel (Black clip / White clip, 0–2 %), then back to linear light over a print-like scene range (1.2–2.2 log10); pixels thinner than the base (half-lit hole edges) do not count
+  - [x] **Ignore border** (0–25 % per side) leaves the rebate and sprocket holes out of the levels; a dashed line on the photo shows the measured area (the band outside it is darkened a little; it follows crop and rotation; `BorderOverlay.tsx`)
+  - [x] Tone profiles: Neutral, Frontier-like, Noritsu-like, Linear (per-channel curve in gamma 2.2 space + saturation); thumbnails drawn on the CPU from the scan
+  - [x] Color after inversion: Temperature / Tint (the White Balance values), Shadow color and Highlight color (cool ↔ warm crossover)
+  - [x] Roll sync: **This frame / Whole roll** in the panel; the roll sheet reads every frame of the folder, marks frames whose film base has another colour (> 5 %, brightness divided out), levels from the reference or the median of the synced frames, and **Sync** writes the settings into each frame's sidecar plus `darkroom-roll.json` in the folder
+  - [x] Film stock label picks the starting film type and profile (Tri-X / HP5 → B&W; Portra / Ektar → Frontier-like; CineStill / Vision3 → Neutral; other → Noritsu-like)
+  - [x] First pass of the pipeline (`negative`); when it converts, the develop pass skips the camera matrix, profile and base exposure, and a full-size RAW decode keeps the as-shot white balance
+  - [x] Sidecar group `negative`; **Negative** button in the editor bar shows the plain scan
+  - Tested on RAW camera scans (Canon CR3: Kodak Gold 200 × 2 from one roll, Ilford HP5) and JPEG strip scans
+  - Not done yet: Split (negative | positive) view, filmstrip of the roll in the editor
+- [x] **Basic denoise** (classic, no AI): **Detail** section in the Edit panel, after Effects, like Lightroom's Detail panel. The AI denoise stays in phase 6
+  - [x] Sliders as in Lightroom: **Luminance**, **Detail** (50), **Contrast** (0); **Color**, **Detail** (50), **Smoothness** (50); all 0–100. Each Detail / Contrast / Smoothness is greyed out while its main slider is 0. Lightroom sets Color to 25 for RAW files; here it is 0, so old edits do not change.
+  - [x] New `denoise` pass between `develop` and `tone` (linear light, white balance applied; before contrast, curves and the LUT; grain is added after it). The passes run only when Luminance or Color is above 0, and only with float targets (else the photo stays as it is)
+  - [x] Method: edge-avoiding à-trous wavelets (Hanika et al. 2011), 5 levels, soft threshold per level, in a noise-stabilized opponent space: √ of linear RGB, then an orthonormal Y / C1 / C2 split. One wavelet stack does luma and chroma, each with its own thresholds. The edge stop uses luma differences; Color Detail adds chroma differences, so colors do not bleed across edges. Chosen in place of the planned guided filter for chroma: one set of passes, and Smoothness maps to the coarse levels. Code: `denoiseLayer()` in `pipeline.ts`
+  - [x] Thresholds follow the photo's own noise: sigma of Y, C1, C2 measured on a 320 px centre patch (median absolute Haar HH / 0.6745, `measureNoise()`), kept until something before the pass changes. So the proxy, thumbnails and full-size export each get thresholds for their own noise (in place of a fixed proxy-to-full-size ratio). Luminance 100 = 3 σ, Color 100 = 4 σ; Detail lowers the two fine levels, Contrast the luma coarse levels, Smoothness raises the chroma coarse levels
+  - [x] Memory: three extra full-size RGBA16F textures (the denoise pass's own target is the fourth), made the first time the passes run
+  - [x] Sidecar and preset group `detail`: `{ luminance, luminanceDetail, luminanceContrast, color, colorDetail, smoothness }`; defaults give the same output, so no `RENDER_VERSION` increase
+  - [x] Tested on a synthetic noisy image (luma σ 10.7, chroma σ 8.5 in 8-bit): Luminance 50 → 2.0, 100 → 0.5; Color 50 → 0.8; a sharp edge stays sharp; a clean image does not change at all (largest difference 0); Color Detail 0 gives clear color bleed, 50 a little. 15 ms per render at 2560 × 1707 (8 ms without)
+  - [x] **Auto** button in the Noise Reduction head: measures the noise on a 512 px full-size square from the middle of the photo (`photo://patch/`: RAW = the full-size decode, cropped in `centrePatch()`; other photos = an upright PNG crop, `getCentrePatch()`), through the passes before denoise with the photo's edits (`EditPipeline.noiseSigma()`), then sets Luminance and Color (`autoDenoise()`); one undo step, "Auto Noise Reduction". The proxy is not used: its downscale averages most of the noise away. A RAW file needs its full-size decode (a few seconds; about 10 s for X-Trans), and the button shows "Measuring…" until then
+  - [x] Mapping, in 8-bit steps of noise near mid grey (σ per step measured on synthetic noise: luma 0.007, chroma 0.0039 √ units, the same at grey levels 60, 128 and 200): clean photos (below 1.5 luma / 0.8 chroma steps) get 0; Luminance 60 at 12 steps; Color about 15 + 6 per step; both stop at 70, rounded to 5. Synthetic tests: 4 / 2 steps → 15 / 25; 10 / 6 → 50 / 45; 20 / 12 → 70 / 70
+  - Not done yet: test on real high-ISO RAW (CR3, RAF) and JPEG photos, also Auto's RAW patch path; texture (hair, foliage) at medium values; export time and GPU memory at full size (phase 5)
+- [x] **Masks** (like Lightroom's Masking panel): the **Masks** tool in the rail (**⇧W**) (`src/shared/masks.ts`, `MasksPanel.tsx`, `MaskOverlay.tsx`, `lib/gl/brush.ts`)
+  - [x] Components: **Linear gradient** (drag on the photo: full effect at the start, none at the end; three lines, end handles and a centre pin to move), **Radial gradient** (drag an ellipse; Shift = circle; handles for each axis (Shift keeps the shape), a rotate handle, a centre pin; Feather slider) and **Brush** (Size, Feather, Flow; Alt = erase; [ / ] change the size; a cursor ring shows size and feather)
+  - [x] **New mask** (Brush / Linear / Radial), then **Add** / **Subtract** more components; each component can be **inverted**; components combine in order (add = the larger value, subtract = cut out). Up to 16 masks, 8 components each (4 brushes)
+  - [x] Mask list: show / hide (eye), rename (double-click), delete; a **pin** on the photo for each mask selects it; **Show Overlay** (**O**) tints the selected mask red
+  - [x] Each mask has its own adjustments: **Amount** (0–200 %, scales them all), Temperature, Tint, Exposure, Contrast, Highlights, Shadows, Whites, Blacks, Saturation (the global formulas, per pixel)
+  - [x] Pipeline: one pass per mask on the linear image before the tone pass, so the global tone, curves, color and LUT still apply on top. Gradients are computed in the shader (sharp at every size); brushes are drawn as soft dabs on a 1024 px canvas per component (the same for proxy, thumbnails and export; while a stroke is drawn only that stroke is drawn again)
+  - [x] Coordinates are fractions of the source photo (before crop and rotation), so a mask stays on the subject; `sourceToOutput()` (the inverse of `outputToSource()`, exact) draws the handles after crop, straighten, perspective and rotation
+  - [x] Sidecar group `masks`; also a preset group (not checked at the start, like Crop & Rotate; the preset Amount does not blend mask shapes); every drag or click is one undo step with its name ("Linear Gradient", "Brush", "Mask Exposure", …)
+  - [x] Tested on a grey photo with real mouse drags: linear +1 EV fades smoothly to none; radial −1 EV inside, inverted outside; a brush stroke changes only under it, Alt erases a gap; a subtracted radial cuts a hole; the overlay is red only in the mask; after a quarter turn the brush stroke moves with the photo; export = editor (mean difference 0.02 / 255)
+  - [ ] Later: Presence sliders in masks (Texture, Clarity, Dehaze; with the Camera Raw tools at the end), a mask Curve, Color tint, Noise / Sharpness; Brush Density, Auto Mask (edges) and Brush A / B; Range masks (luminance / color); intersect; overlay colour choice; AI masks (Subject, Sky) are in phase 6
+- [x] **Lightroom / Camera Raw preset import** (`.xmp` and Lightroom Classic's `.lrtemplate`; approximate mapping): **Import…** in the Presets panel takes files or folders (macOS; Windows: files), together with Darkroom `.json` presets (`src/shared/lightroom.ts`, `xml.ts`, `lua.ts`; `importPresets()` in `src/main/presets.ts`)
+  - [x] Own small readers, no new dependency: an XMP (XML) reader and a Lua table reader for `.lrtemplate` (literals only, no code runs)
+  - [x] Copied as they are (same names and ranges): Exposure, Contrast, Highlights, Shadows, Whites, Blacks, Vibrance, Saturation, Color Mixer (HSL), Color Grading (and the old Split Toning), point curves (RGB, Red, Green, Blue), Grain, post-crop Vignette, Noise Reduction, relative White Balance (JPEG presets), Monochrome (as Saturation −100)
+  - [x] Approximate: the parametric curve (4 points, under the point curve); profiles (Adobe Color → Color, Adobe Neutral → Neutral, Adobe Standard and Camera … → the DCP of that name); linear and radial gradient masks with their local Exposure, Contrast, Highlights, Shadows, Whites, Blacks, Saturation, Temperature, Tint (the local units and the radial inside / outside flag are read from sample files, not from a spec: check them with a real preset)
+  - [x] Left out and listed after the import with the number of presets that used them: Texture, Clarity, Dehaze, Sharpening, Calibration, lens corrections, Transform, kelvin white balance, B&W mix, creative profiles, brush / AI / range masks, crop. Lightroom's RAW default Color noise 25 is not taken as a preset setting
+  - [x] Not imported, with the reason: profiles (`PresetType="Look"`: Adobe's encoded look tables are not read), files with no Camera Raw settings; an import never replaces a preset (a taken name in the same group gets a number)
+  - [x] Tested with sample `.xmp` (attributes, Alt / Seq values, Look, curves, gradient and radial masks) and `.lrtemplate` files, a folder pack, a profile and a broken file; the imported masks render in the editor
+  - Not tested yet: real commercial preset packs, and presets saved by Lightroom 11+ with the new mask format (`MaskGroupBasedCorrections`)
+  - [x] **Preset groups, favorites and search**: an imported pack keeps its group (the file's group, else its folder's name); the panel lists **Favorites**, then each group, then **User Presets**; groups open and close (remembered); a search box filters by name or group; ☆ marks a favorite; ✎ renames a preset and changes its group; double-click a group to rename it; the save form has a Group field; the grid's Apply Preset menu has the same groups
+  - [x] Thumbnails are drawn only for presets in open groups, six per frame, so large packs stay fast
+
+## Map view (like Lightroom Classic's Map module)
+
+Separate from the phases above; can be done between them. Design mock-up: a Design canvas on claude.ai (not in the repo).
+
+- [x] **Step 1 — read-only map** (`src/main/geo.ts`, `src/main/tiles.ts`, `MapView.tsx`)
+  - [x] **Library | Map** switch at the left of the toolbar; the choice is remembered (`localStorage`)
+  - [x] Toolbar: a deep path shows `… / parent / current` (at most 3 items); **…** opens a menu of the hidden parent folders, which also take dropped photos. Folder labels show the first label and a **+N** chip (hover: all labels; click: the label editor). The thumbnail size slider stays at the right; in the Map view it sets the filmstrip height
+  - [x] GPS from EXIF with `exifr` (latitude, longitude, DateTimeOriginal); 0, 0 is ignored. Results are cached in `<userData>/gps-index.json` by path, size and time, so only new or changed files are read again
+  - [x] Tiles: OpenStreetMap through a `tile://osm/z/x/y.png` protocol in the main process (the page's CSP only adds `tile:`), with a `User-Agent` that names the app, 2 connections at a time and a disk cache in `<userData>/TileCache` (now by the server's cache headers, see Step 4; an old tile is used when the network is off). Shown dark with a CSS filter
+  - [x] Leaflet 1.9 + `leaflet.markercluster`: one pin per photo (its thumbnail), clusters with a count. Click a cluster or a pin: a popup with thumbnails, the time range, the coordinates (one photo), **Open** (the viewer, through these photos) and **Zoom In**
+  - [x] **Include subfolders** (on by default, remembered); the map fits all pins when it opens; zoom and **Show all photos** buttons
+  - [x] Filmstrip under the map: **In view** (photos in the visible area), **All**, **No location**; click = show on the map, double-click = open
+  - [x] CR3 / RAF: `exifr` cannot read either (it fails on the container), and LibRaw's Node module gives no GPS. `src/main/rawMeta.ts` reads them where they keep EXIF: a RAF's header points at the camera's JPEG (exifr reads its EXIF); a CR3's Canon `uuid` box in `moov` holds CMT2 (EXIF IFD: DateTimeOriginal, OffsetTimeOriginal) and CMT4 (GPS IFD), read with a small TIFF IFD reader. Tested on the RAF (X-T3) and CR3 (EOS R6) samples (both without GPS: dates and the R6's time zone read); the GPS decoder was tested on a GPS IFD with known coordinates. The viewer's Taken date for these files comes from the same code. GPS index version 3
+- [x] **Step 2 — geotag by hand**
+  - [x] Select photos in the filmstrip (⌘-click, Shift-click; Esc clears) and drag them onto the map: they get the location under the pointer. The **No location** tab lists the photos to do
+  - [x] Drag a pin to move the photo's location (one photo; zoom in until a cluster splits)
+  - [x] Remove: right-click a pin or a cluster (**Remove Location**), **Remove** in the popup, or **Remove Location** for the selection in the filmstrip
+  - [x] Each change shows a notice with **Undo**, which puts back what each photo had before
+  - [x] Stored in the sidecar as `location` next to `params` (not an edit: presets, history, the Edited badge and the render cache do not see it): `{ lat, lon }` overrides the EXIF GPS, `null` hides it, no field = EXIF. A sidecar with only a location leaves out `params`; it moves with the photo like any sidecar. Saving edits keeps the location; the photo file never changes
+- [x] **Step 3 — GPX tracklogs** (`lib/gpx.ts`, `TracklogPanel.tsx`)
+  - [x] **Tracklog** button (route icon) under the zoom buttons opens a panel at the left. **Load Tracklog…** picks one or more `.gpx` files (50 MB at most each); the main process reads only the files picked in the dialog, the page parses them (`DOMParser`, no new dependency): `trkpt` per `trkseg`, else timed `rtept`; points without a time are skipped. Tracks stay while the Map view is open, also across folders; they are not saved
+  - [x] Tracks are drawn as orange lines, one per segment (no line across a gap), with a hollow dot at the start and a full dot at the end; click a file in the panel to show its track
+  - [x] Camera clock: GPX times are UTC, the camera's clock has no time zone. The GPS index now keeps each photo's camera time as shown (`wallTime`) and `OffsetTimeOriginal` when the camera wrote it (`tzOffset`; index version 2, so every file is read once again). The offset field takes `+1`, `+1:30`, `−5:30`; − / + and ↑ ↓ change it by 15 minutes. The first track sets a starting offset: the time zone most photos wrote, else the 15-minute step that puts the most photos on the tracks (ties: closest to this computer's time zone). **Guess** does that again
+  - [x] **Max distance in time** (1, 5, 15 or 60 minutes, default 5): a photo farther than that from the nearest track point gets no location. Between two points of one segment the place is interpolated by time
+  - [x] Live preview: orange rings where each photo would go, updated as the offset or the limit changes. A summary says how many photos get a location, how many already have one (kept unless **Replace locations the photos already have** is on), how many are too far and how many have no capture time
+  - [x] **Auto-tag** works on the filmstrip selection, else on every photo here; one notice with **Undo**, like dragging photos onto the map
+- [x] **Step 4 — saved locations, search, export**
+  - [x] Place search bar at the top of the map (`src/main/places.ts`): OpenStreetMap Nominatim from the main process, on Enter only (no search while typing), one request per second, the last 100 searches cached in memory. ↑ ↓ Enter pick a result, Esc closes the list and then clears the search; ⌘F / Ctrl+F puts the cursor in it. The map moves to the place and an orange pin marks it, so photos can be dropped there; the "No photos here" note shows under the bar
+  - [x] OSMF policy fixes. Tile cache obeys the server's headers: each tile keeps its `ETag`, `Last-Modified` and expiry (from `Cache-Control: max-age` or `Expires`, else 7 days) in `<y>.json` beside `<y>.png`; a fresh tile needs no request, an expired one gets a conditional request (`If-None-Match` / `If-Modified-Since`, 304 extends the expiry); no no-cache headers are sent
+  - [x] **Map Services…** (gear button under the zoom buttons, `src/main/mapServices.ts`): the tile URL template and a Nominatim-compatible search URL are app settings (`settings.json` keys `tileUrl`, `searchUrl`), https only, with **Reset to OpenStreetMap**. Each tile server has its own cache folder and `tile://<key>/` host (`osm` for OpenStreetMap); the search rules (Enter only, 1 request/s, cache) stay for any service
+  - [x] **Saved Locations** (dotted-circle button under the zoom buttons; `src/main/locations.ts`, `SavedLocationsPanel.tsx`): named circles kept in `<userData>/locations.json`. **+ New** puts one at the centre of the map (radius a third of the way to the side); name, radius (20 m – 200 km, log slider), **Private**, **Move to Map Centre**, **Delete** (with Undo). The selected circle is solid with a dot to drag it; a click on a circle selects it. Each row shows how many photos here are inside; the selected one adds a tab to the filmstrip with its photos
+  - [x] **Include location (GPS)** in the export dialog (JPEG, PNG, 16-bit PNG, 16-bit TIFF; not PDF): the location the Map view shows (sidecar, else EXIF), never for a photo inside a **private** saved location. Works with or without **Include camera data**. Off at every start (not remembered), so a location is never shared by accident. TIFF: `addTiffMeta` writes a GPS IFD (tag 34853)
+- [x] **Location in the viewer's info panel** (`PhotoLocation.tsx`): a small map (no panning), the coordinates, where they come from (**From camera** / **Set on the map**), **Show on Map** (opens the Map view at the photo), **Copy** (decimal degrees), **Remove**, and **Use the camera's location** when a location set on the map replaces or hides the camera's; the last change has an **Undo** link
 
 ## Phase 5 — Calibration
 
@@ -179,26 +245,32 @@ Tune the phase 3 and phase 4 tools against reference photos before new tools are
   - [ ] Tune the base-layer curve so that ±50 and ±100 give about the same overall brightness change as the phase 2 global version; only the kept texture is different
   - [ ] Old sidecars: decide if strong Shadows / Highlights may look different, or add a `process` field and keep the global path for old files (see [light-sliders.md](light-sliders.md))
 - [ ] **Filter radius and halos**
-  - [ ] Radius as a fraction of the long edge (start at 1–3 %); compare proxy, thumbnail and full-resolution export side by side
-  - [ ] Tune the edge threshold (guided filter epsilon) on halo test photos: dark building or tree against bright sky, backlit portrait, window in a dark room
+  - [x] Radius as a fraction of the long edge (3 %), on a fixed 512 px grid; proxy and full-size export compared (no extra difference)
+  - [ ] Tune the edge threshold (now eps 0.4, tested on a synthetic dark tower against bright sky and a real tree / sky photo) on more halo test photos: backlit portrait, window in a dark room
 - [ ] **Export cost**: measure GPU memory and render time at full resolution on a large file (for example 60 MP); render in tiles if necessary
 - [ ] **Render cache**: increase `RENDER_VERSION` in `src/main/edited.ts` after each change that alters the output without a change to the edit values, or the cached thumbnails and viewer previews stay old
 - [ ] **Film negative conversion**
   - [ ] Tone profiles (neutral, Frontier-like, Noritsu-like, linear) against reference scans
-  - [ ] Auto black / white points: clipping default and analysis area (no frame border or sprocket holes)
+  - [ ] Auto black / white points: clipping default and analysis area (no frame border or sprocket holes). JPEG strip scans (whole strip, backdrop, edge print) need Ignore border at about 15 %
+  - [ ] Auto-detect film base on scans whose mask the scanner already removed (for example a Fuji Superia strip scan)
   - [ ] Starting values for each film stock label
   - [ ] Check white balance, Color Grading, Color Mixer and Point Color ranges on converted negatives
+- [ ] **Basic denoise** (if necessary)
+  - [ ] **Auto** mapping (`autoDenoise()`) against real photos: real camera noise is correlated (demosaicing, JPEG), so the synthetic σ per step may be too low or too high; maybe use the ISO (from EXIF) as a second input, or per-camera noise profiles, like darktable's profiled denoise
+  - [ ] Wavelet thresholds (Luminance 100 = 3 σ, Color 100 = 4 σ, per-level weights, `NR_GAIN_CHROMA`) against high-ISO test photos from each camera: fine texture (hair, foliage) kept, no blotches in shadows. Luminance 50 is already strong on the synthetic test
+  - [ ] Noise measurement: the centre patch can be out of focus or a plain sky; maybe several patches
+  - [ ] Editor ↔ full-size export: the same amount of noise is visible at 1:1
+  - [ ] Add the denoise passes to the **Export cost** measurement above
 - [ ] **Masks**
   - [ ] A fully-on mask gives the same result as the same global adjustment
   - [ ] Brush and gradient feather scale with the long edge, so proxy and export look the same
 - [ ] **Lightroom preset import**: compare photos edited in both apps; adjust the scale per slider (exposure, Highlights / Shadows, HSL, grading)
 
-## Phase 6 — Denoise, AI masks and lens blur
+## Phase 6 — AI denoise, AI masks and lens blur
 
 Estimate: open-ended. All AI tools share one `onnxruntime` setup (model download, cache, GPU / CPU choice).
 
-- [ ] Basic denoise: non-local means or bilateral on the GPU
-- [ ] AI denoise: ONNX model (for example NAFNet) with `onnxruntime`
+- [ ] AI denoise: ONNX model (for example NAFNet) with `onnxruntime`; uses the phase 4 **Detail** section (a **Denoise (AI)** option next to the classic sliders). The classic denoise moved to phase 4
 - [ ] AI masks: subject and sky segmentation (for example SAM) with `onnxruntime`
 - [ ] **Lens blur** (background blur after the shot, like Lightroom Lens Blur). Estimate: 1–2 weeks.
   - [ ] Depth map: ONNX depth model (for example Depth Anything V2 Small), run once per photo and cached
@@ -227,4 +299,20 @@ Items that need something Darkroom cannot use today. Each has the way it could b
 | Native modules (`sharp`, LibRaw) must match the Electron version | Prefer N-API or WASM builds; rebuild after Electron upgrades |
 | GPU memory on large files (60 MP ≈ 480 MB in float16 RGBA) | Edit on a proxy; render full resolution only for export, in tiles if necessary |
 | Windows build | Build the Windows installer on a Windows computer, because `sharp` needs its Windows binaries |
-| Denoise and AI masks take the most time | Do them last |
+| AI denoise and AI masks take the most time | Do them last (classic denoise is in phase 4) |
+
+---
+
+## Not planned yet — Camera Raw tools
+
+Tools that Photoshop's Camera Raw (and Lightroom) has and that no phase above includes. Not scheduled; listed so they are not forgotten.
+
+- [ ] **Texture, Clarity, Dehaze** (Effects): local contrast at small, medium and haze scales. Can use the phase 4 edge-aware filter
+- [ ] **Detail: Sharpening** (amount, radius, detail, masking); goes in the **Detail** section that phase 4 adds for classic Noise Reduction. The AI denoise is in phase 6
+- [ ] **Optics: lens corrections**: distortion and vignetting from lens profiles (`.lcp`, which Adobe software installs, read in place like the DCP camera profiles), chromatic aberration removal, defringe
+- [ ] **Upright**: automatic level and vertical correction (Auto, Level, Vertical, Full, Guided), on top of the manual Vertical / Horizontal sliders
+- [ ] **Remove / Heal / Clone** (spot removal; content-aware fill) and **Red Eye**
+- [ ] **Calibration** panel: shadows tint and red / green / blue primary hue and saturation
+- [ ] **HDR merge** and **Panorama merge** of several photos
+- [ ] **Super Resolution** (2× AI upscale) and **Raw Details** (enhanced demosaic)
+- [ ] **Photoshop hand-off**: export a 16-bit TIFF and open it in Photoshop in one step

@@ -2,6 +2,22 @@ import { defaultParams, sameParams, type EditGroup, type EditParams } from '../.
 
 // History labels for each group and each value in it, in panel order
 const NAMES: Record<EditGroup, { name: string; keys: Record<string, string> }> = {
+  masks: { name: 'Masks', keys: { list: 'Masks' } },
+  negative: {
+    name: 'Negative',
+    keys: {
+      type: 'Film Type',
+      base: 'Film Base',
+      levels: 'Levels',
+      blackClip: 'Black Clip',
+      whiteClip: 'White Clip',
+      border: 'Ignore Border',
+      profile: 'Tone Profile',
+      shadows: 'Shadow Color',
+      highlights: 'Highlight Color',
+      roll: 'Roll Sync'
+    }
+  },
   profile: { name: 'Profile', keys: { camera: 'Camera Profile', lut: 'LUT', lutAmount: 'LUT Amount' } },
   geometry: {
     name: 'Crop & Rotate',
@@ -27,6 +43,17 @@ const NAMES: Record<EditGroup, { name: string; keys: Record<string, string> }> =
   },
   pointColor: { name: 'Point Color', keys: { points: 'Point Color' } },
   effects: { name: 'Effects', keys: { grain: 'Grain', vignette: 'Vignette' } },
+  detail: {
+    name: 'Noise Reduction',
+    keys: {
+      luminance: 'Luminance Noise',
+      luminanceDetail: 'Luminance Detail',
+      luminanceContrast: 'Luminance Contrast',
+      color: 'Color Noise',
+      colorDetail: 'Color Detail',
+      smoothness: 'Color Smoothness'
+    }
+  },
   colorBalance: {
     name: 'Color Grading',
     keys: {

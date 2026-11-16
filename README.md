@@ -29,6 +29,55 @@ Personal photo browser and editor (Electron + React + TypeScript).
 Thumbnails and previews are cached in the app's user-data folder (`cache/`).
 Folder labels are kept in the same folder, in `labels.json`, keyed by the absolute folder path.
 
+## Map view
+
+**Map** at the left of the toolbar shows the photos of the open folder (and its subfolders) on an
+OpenStreetMap map, from the GPS data in their EXIF. Map tiles are downloaded by the app and kept in
+`TileCache/` in the user-data folder; the GPS index is `gps-index.json` in the same folder. No API key
+is needed. Viewing the map sends the map areas you look at to the OpenStreetMap tile server.
+
+To set a location, select photos in the filmstrip under the map (the **No location** tab lists the
+ones without one) and drag them onto the map. Drag a pin to move it; right-click a pin to remove the
+location. Locations are saved in the photo's `.edit.json` sidecar and override the EXIF GPS; the
+photo file never changes.
+
+**Tracklog** (the route button at the right of the map) takes a `.gpx` file from a phone app, watch or
+GPS logger and gives photos the place where the track was at their capture time. Set **Camera clock**
+to the time zone the camera's clock was set to (the app guesses it first), check the orange rings on
+the map, then click **Auto-tag**.
+
+**Saved Locations** (the dotted-circle button) keeps named circles, such as home or a city, with
+the number of photos inside; click one to see its photos. Mark a location **Private** and photos taken
+inside it never get GPS data in exports. Exports include a location only when **Include location (GPS)**
+is checked in the export dialog; it is off every time the app starts.
+
+The search bar at the top of the map (⌘F) finds places with OpenStreetMap's Nominatim service: press
+Enter to search. The search text is sent to Nominatim.
+
+### Map services
+
+The gear button under the map's zoom buttons opens **Map Services…**. There you can set another tile
+server (an `https://` URL template with `{z}`, `{x}` and `{y}`) and another Nominatim-compatible place
+search (`https://…/search`), for example if OpenStreetMap asks apps to move. The values are saved in
+`settings.json` (`tileUrl`, `searchUrl`) in the user-data folder; **Reset to OpenStreetMap** goes back
+to the defaults. Each tile server gets its own folder in `TileCache/`. Tiles are kept as long as the
+server's cache headers say (at least 7 days when it sends none) and are then checked with a conditional
+request. Check the usage policy of a service before you use it; the map credit stays OpenStreetMap's.
+
+## Film negatives (Develop tool)
+
+Open a scan of a negative or slide in the editor and press **D** (or the film icon at the top of the tool rail).
+Check **Convert film scan**. Darkroom finds the clear film (orange mask) and the levels by itself; use the
+eyedropper to click the clear film between frames if the colours look wrong. **Ignore border** keeps
+the rebate and sprocket holes out of the levels. Pick a **Tone Profile**, then fine-tune **Color**.
+RAW camera scans give the best result. A folder label with a film stock (for example `Portra 400`) sets the
+starting film type and profile.
+
+**Roll sync**: set **Whole roll** on one good frame, then **Open roll sheet…** and **Sync**. Every frame of the
+folder gets the same film base and levels, so colours match from frame to frame. Click a frame in the sheet to
+keep its own base (frames from another roll are marked). The roll settings are saved in
+`darkroom-roll.json` in the folder, and in each frame's `.edit.json`.
+
 ## Camera profiles (DCP)
 
 For RAW files, the **Camera** menu in the editor's Profile section lists Adobe camera profiles

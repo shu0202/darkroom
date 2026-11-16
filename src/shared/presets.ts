@@ -23,6 +23,10 @@ export interface Preset {
   id: string
   name: string
   version: number
+  /** The group it is listed under (Lightroom's preset groups), or null for none */
+  group: string | null
+  /** Listed again at the top, under Favorites */
+  favorite: boolean
   /** The groups this preset sets, in the order of PRESET_GROUPS */
   groups: EditGroup[]
   /** Only the groups in `groups` */
@@ -44,11 +48,13 @@ export const PRESET_GROUPS: { group: EditGroup; label: string }[] = [
   { group: 'pointColor', label: 'Point Color' },
   { group: 'colorBalance', label: 'Color Grading' },
   { group: 'effects', label: 'Grain & Vignette' },
+  { group: 'detail', label: 'Noise Reduction' },
+  { group: 'masks', label: 'Masks' },
   { group: 'geometry', label: 'Crop & Rotate' }
 ]
 
 /** Crop and rotation belong to one photo, so the save form leaves them out unless asked */
-export const PHOTO_ONLY_GROUPS: readonly EditGroup[] = ['geometry']
+export const PHOTO_ONLY_GROUPS: readonly EditGroup[] = ['geometry', 'masks']
 
 const KNOWN = new Set(PRESET_GROUPS.map((g) => g.group))
 
@@ -59,7 +65,19 @@ export function readPreset(raw: unknown, id: string): Preset | null {
   const groups = Array.isArray(o.groups) ? o.groups.filter((g): g is EditGroup => KNOWN.has(g as EditGroup)) : []
   if (!groups.length) return null
   const name = typeof o.name === 'string' && o.name.trim() ? o.name.trim().slice(0, 80) : id
-  return { id, name, version: typeof o.version === 'number' ? o.version : PRESET_VERSION, ...pick(normalizeParams(o.params), groups) }
+  return {
+    id,
+    name,
+    group: cleanGroup(o.group),
+    favorite: o.favorite === true,
+    version: typeof o.version === 'number' ? o.version : PRESET_VERSION,
+    ...pick(normalizeParams(o.params), groups)
+  }
+}
+
+/** A group name: trimmed, at most 60 characters; empty = no group */
+export function cleanGroup(raw: unknown): string | null {
+  return typeof raw === 'string' && raw.trim() ? raw.trim().replace(/\s+/g, ' ').slice(0, 60) : null
 }
 
 /** The groups of `params` that a preset keeps, in a fixed order */
@@ -92,8 +110,9 @@ const lerp = (a: number, b: number, t: number): number => a + (b - a) * t
 function mixGroup(group: EditGroup, base: unknown, target: unknown, t: number): unknown {
   if (t === 0) return base
   switch (group) {
-    // Crop and rotation cannot be "half applied"
+    // Crop, rotation and mask shapes cannot be "half applied"
     case 'geometry':
+    case 'masks':
       return target
     case 'curves': {
       const b = base as Curves

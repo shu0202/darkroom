@@ -3,7 +3,7 @@ import type { Exif } from 'sharp'
 
 // Camera data (EXIF) for exports: read from the original, written into the JPEG (by sharp) or the
 // TIFF (by addTiffMeta, because libvips does not write EXIF into TIFF files).
-// Location (GPS) is never copied.
+// Location (GPS) only when the export asks for it (see export.ts: never inside a private saved location).
 
 export interface PhotoMetaOut {
   make?: string
@@ -22,6 +22,21 @@ export interface PhotoMetaOut {
   focalLength?: number
   /** Stops */
   exposureBias?: number
+  /** Degrees; written as the GPS directory */
+  gps?: { lat: number; lon: number }
+}
+
+/** Degrees as GPS degrees / minutes / seconds (seconds to 1/1000) */
+function dms(v: number): [[number, number], [number, number], [number, number]] {
+  const a = Math.abs(v)
+  const d = Math.floor(a)
+  const m = Math.floor((a - d) * 60)
+  const s = Math.round(((a - d) * 60 - m) * 60 * 1000)
+  return [
+    [d, 1],
+    [m, 1],
+    [s, 1000]
+  ]
 }
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
@@ -77,7 +92,19 @@ export function sharpExif(m: PhotoMetaOut, software: string): Exif {
   if (m.exposureBias !== undefined) exif.ExposureBiasValue = r(m.exposureBias, 'third')
   if (m.lensMake) exif.LensMake = m.lensMake
   if (m.lensModel) exif.LensModel = m.lensModel
-  return { IFD0: ifd0, IFD2: exif }
+  if (!m.gps) return { IFD0: ifd0, IFD2: exif }
+  const g = (v: number): string => dms(v).map((x) => x.join('/')).join(' ')
+  return {
+    IFD0: ifd0,
+    IFD2: exif,
+    IFD3: {
+      GPSVersionID: '2 3 0 0',
+      GPSLatitudeRef: m.gps.lat >= 0 ? 'N' : 'S',
+      GPSLatitude: g(m.gps.lat),
+      GPSLongitudeRef: m.gps.lon >= 0 ? 'E' : 'W',
+      GPSLongitude: g(m.gps.lon)
+    }
+  }
 }
 
 // TIFF field types
@@ -202,12 +229,27 @@ export function addTiffMeta(tiff: Buffer, m: PhotoMetaOut, software: string): Bu
   }
 
   const exifAt = exif.length ? writeIfd(exif.map((field) => ({ tag: field.tag, field })), 0) : 0
+  let gpsAt = 0
+  if (m.gps) {
+    const rats = (v: number): Buffer => Buffer.concat(dms(v).map((x) => rat(x, false)))
+    gpsAt = writeIfd(
+      [
+        { tag: 0, field: { tag: 0, type: 1, count: 4, data: Buffer.from([2, 3, 0, 0]) } },
+        { tag: 1, field: ascii(1, m.gps.lat >= 0 ? 'N' : 'S') },
+        { tag: 2, field: { tag: 2, type: RATIONAL, count: 3, data: rats(m.gps.lat) } },
+        { tag: 3, field: ascii(3, m.gps.lon >= 0 ? 'E' : 'W') },
+        { tag: 4, field: { tag: 4, type: RATIONAL, count: 3, data: rats(m.gps.lon) } }
+      ],
+      0
+    )
+  }
   const added = new Set(main.map((f) => f.tag))
   const entries: { tag: number; raw?: Buffer; field?: Field }[] = [
     ...[...old].filter(([tag]) => !added.has(tag) && tag !== 34665 && tag !== 34853).map(([tag, raw]) => ({ tag, raw })),
     ...main.map((field) => ({ tag: field.tag, field }))
   ]
   if (exifAt) entries.push({ tag: 34665, field: { tag: 34665, type: LONG, count: 1, data: long(exifAt) } })
+  if (gpsAt) entries.push({ tag: 34853, field: { tag: 34853, type: LONG, count: 1, data: long(gpsAt) } })
   const newIfd0 = writeIfd(entries, nextIfd)
 
   const out = Buffer.concat(parts)

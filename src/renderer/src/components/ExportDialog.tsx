@@ -21,14 +21,23 @@ const SIZES: { label: string; value: number | null }[] = [
 ]
 
 const OPTIONS_KEY = 'darkroom.export.options'
-const DEFAULTS: ExportOptions = { format: 'jpeg', quality: 90, longEdge: null, folder: null, metadata: true, template: 'none' }
+const DEFAULTS: ExportOptions = {
+  format: 'jpeg',
+  quality: 90,
+  longEdge: null,
+  folder: null,
+  metadata: true,
+  location: false,
+  template: 'none'
+}
 
 function savedOptions(): ExportOptions {
   try {
     const raw = JSON.parse(localStorage.getItem(OPTIONS_KEY) ?? '{}') as Partial<ExportOptions>
-    // A picked folder needs a new pick after a restart, so it is not remembered
+    // A picked folder needs a new pick after a restart, so it is not remembered; the location is
+    // off at every start, so it is never shared by accident
     const template = raw.template && raw.template in EXPORT_TEMPLATES ? raw.template : 'none'
-    return { ...DEFAULTS, ...raw, template, folder: null }
+    return { ...DEFAULTS, ...raw, template, folder: null, location: false }
   } catch {
     return DEFAULTS
   }
@@ -192,11 +201,21 @@ export default function ExportDialog({ file, onClose, beforeExport, capturePrevi
               {opts.format === 'pdf' ? (
                 <p className="muted small export-note">One page with the photo, sized for print at 300 ppi, with the sRGB profile.</p>
               ) : (
-                <label className="export-row export-check" title="Camera, lens, date and exposure settings. The location is never copied.">
-                  <span>Info</span>
-                  <input type="checkbox" checked={opts.metadata} onChange={(e) => setOpts({ ...opts, metadata: e.target.checked })} />
-                  <span className="export-check-label">Include camera data (EXIF)</span>
-                </label>
+                <>
+                  <label className="export-row export-check" title="Camera, lens, date and exposure settings">
+                    <span>Info</span>
+                    <input type="checkbox" checked={opts.metadata} onChange={(e) => setOpts({ ...opts, metadata: e.target.checked })} />
+                    <span className="export-check-label">Include camera data (EXIF)</span>
+                  </label>
+                  <label
+                    className="export-row export-check"
+                    title="The location the Map view shows. Photos inside a private saved location never get one."
+                  >
+                    <span />
+                    <input type="checkbox" checked={opts.location} onChange={(e) => setOpts({ ...opts, location: e.target.checked })} />
+                    <span className="export-check-label">Include location (GPS)</span>
+                  </label>
+                </>
               )}
             </fieldset>
 

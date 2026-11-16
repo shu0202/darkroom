@@ -10,6 +10,8 @@ import { renderExport } from './renderWorker'
 import { jpegToPdf } from './pdf'
 import { addTiffMeta, readPhotoMeta, sharpExif } from './photoMeta'
 import { loadEdit } from './sidecar'
+import { photoLocation } from './geo'
+import { isPrivate } from './locations'
 
 export const EXPORTS_FOLDER = 'Exports'
 const SOFTWARE = 'Darkroom'
@@ -46,6 +48,7 @@ function readOptions(raw: unknown): ExportOptions {
     longEdge,
     folder: typeof o.folder === 'string' ? o.folder : null,
     metadata: o.metadata !== false,
+    location: o.location === true,
     template: typeof o.template === 'string' && o.template in EXPORT_TEMPLATES ? (o.template as ExportOptions['template']) : 'none'
   }
 }
@@ -105,7 +108,12 @@ export async function exportPhoto(photo: unknown, rawOptions: unknown, progress:
     img = img.resize(opts.longEdge, opts.longEdge, { fit: 'inside', withoutEnlargement: true })
   }
   img = img.withIccProfile('srgb')
-  const meta = opts.metadata ? await readPhotoMeta(file) : null
+  let meta = opts.metadata ? await readPhotoMeta(file) : null
+  if (opts.location && opts.format !== 'pdf') {
+    // The location the Map view shows; never one inside a private saved location
+    const loc = await photoLocation(file)
+    if (loc && !(await isPrivate(loc))) meta = { ...(meta ?? {}), gps: loc }
+  }
   const jpegOptions = { quality: opts.quality, chromaSubsampling: opts.quality >= 90 ? '4:4:4' : '4:2:0', mozjpeg: true }
   let data: Buffer
   if (opts.format === 'tiff16') {

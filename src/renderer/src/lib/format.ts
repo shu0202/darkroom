@@ -14,6 +14,8 @@ export const previewUrl = (f: MediaEntry): string => photoUrl('preview', f)
 export const proxyUrl = (f: MediaEntry): string => photoUrl('proxy', f)
 /** RAW files: the full LibRaw decode at editor size (16-bit linear, see lib/gl/source.ts) */
 export const rawUrl = (f: MediaEntry): string => `photo://raw/?p=${encodeURIComponent(f.path)}&v=${Math.round(f.mtimeMs)}&size=proxy`
+/** A full-size square from the middle of the photo (Auto noise reduction): a linear decode for RAW files, else PNG */
+export const patchUrl = (f: MediaEntry): string => `photo://patch/?p=${encodeURIComponent(f.path)}&v=${Math.round(f.mtimeMs)}`
 
 export function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`

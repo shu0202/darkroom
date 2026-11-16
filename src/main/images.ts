@@ -3,6 +3,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { app } from 'electron'
 import { orientation as readOrientation, parse as parseExif } from 'exifr'
+import { readRawMeta } from './rawMeta'
 import sharp, { type Sharp } from 'sharp'
 import type { MediaKind, PhotoMeta } from '../shared/types'
 
@@ -190,6 +191,27 @@ export async function getFullSource(file: string, kind: MediaKind): Promise<stri
   )
 }
 
+/**
+ * A lossless square from the middle of the full-size, upright photo, at most `edge` pixels on a
+ * side (PNG). The noise reduction's Auto measures the photo's noise on it; the proxy is too small
+ * for that, because the downscale averages most of the noise away. Not for RAW files (see raw.ts).
+ */
+export async function getCentrePatch(file: string, edge: number): Promise<Buffer> {
+  const meta = await sharp(file).metadata()
+  // EXIF orientations 5–8 turn the photo a quarter, so the upright width is the stored height
+  const turned = (meta.orientation ?? 1) >= 5
+  const width = (turned ? meta.height : meta.width) ?? 0
+  const height = (turned ? meta.width : meta.height) ?? 0
+  const w = Math.min(edge, width)
+  const h = Math.min(edge, height)
+  // rotate() before extract(): the crop is taken from the upright photo
+  return sharp(file, { limitInputPixels: false })
+    .rotate()
+    .extract({ left: (width - w) >> 1, top: (height - h) >> 1, width: w, height: h })
+    .png({ compressionLevel: 1 })
+    .toBuffer()
+}
+
 /** Returns a cached JPEG path, or null when Chromium can show the original file as is. */
 export async function getPreview(file: string, kind: MediaKind): Promise<string | null> {
   if (kind === 'native') return null
@@ -223,7 +245,10 @@ export async function getMeta(file: string, kind: MediaKind): Promise<PhotoMeta>
       meta.height = e.ExifImageHeight
     }
   } catch {
-    // Unsupported container (e.g. some CR3 files); metadata is optional
+    // exifr cannot read Fujifilm RAF and Canon CR3; at least their capture time comes from rawMeta.ts
+    const raw = await readRawMeta(file).catch(() => null)
+    const d = raw?.dateTimeOriginal && /^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(raw.dateTimeOriginal)
+    if (d) meta.takenAt = new Date(+d[1], +d[2] - 1, +d[3], +d[4], +d[5], +d[6]).toISOString()
   }
   if (kind !== 'raw') {
     try {

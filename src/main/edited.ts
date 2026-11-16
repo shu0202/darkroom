@@ -5,6 +5,7 @@ import { isDefault, RENDER_VERSION, type EditParams } from '../shared/edits'
 import type { MediaKind } from '../shared/types'
 import { cached, getFullSource, getProxy, THUMB_EDGE } from './images'
 import type { RawSize } from './raw'
+import { isConverting } from '../shared/negative'
 import { renderPreview } from './renderWorker'
 import { loadEdit } from './sidecar'
 
@@ -38,8 +39,9 @@ export async function renderSourceUrl(file: string, kind: MediaKind, size: RawSi
   if (kind === 'raw') {
     url += `&size=${size}`
     // A full-size RAW decode applies the photo's white balance itself, before demosaicing
+    // (Not for a film negative: its white balance works on the positive, after the conversion)
     const wb = params?.whiteBalance
-    if (size === 'full' && wb && (wb.temperature || wb.tint)) url += `&temp=${wb.temperature}&tint=${wb.tint}`
+    if (size === 'full' && wb && (wb.temperature || wb.tint) && !isConverting(params.negative)) url += `&temp=${wb.temperature}&tint=${wb.tint}`
   }
   return url
 }

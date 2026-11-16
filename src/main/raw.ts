@@ -212,6 +212,20 @@ async function embeddedMean(raw: LibRaw): Promise<number | null> {
   }
 }
 
+/**
+ * A square from the middle of a decode, at most `edge` pixels on a side (the noise reduction's
+ * Auto measures the photo's noise at full size on it)
+ */
+export function centrePatch(img: LinearImage, edge: number): LinearImage {
+  const width = Math.min(edge, img.width)
+  const height = Math.min(edge, img.height)
+  const x0 = (img.width - width) >> 1
+  const y0 = (img.height - height) >> 1
+  const data = new Uint16Array(width * height * 3)
+  for (let y = 0; y < height; y++) data.set(img.data.subarray(((y0 + y) * img.width + x0) * 3, ((y0 + y) * img.width + x0 + width) * 3), y * width * 3)
+  return { ...img, width, height, data }
+}
+
 /** The decode as one binary: HEADER, then the pixels (what the photo:// protocol sends) */
 export function encodeLinear(img: LinearImage): Buffer {
   const head = Buffer.alloc(HEADER)

@@ -1,10 +1,11 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { isDefault } from '../shared/edits'
 import type { FolderEntry, FolderListing, MediaEntry } from '../shared/types'
 import { assertAllowed, rootFor } from './access'
 import { extOf, kindOf, kindOfFile } from './formats'
 import { loadLabels } from './labels'
-import { SIDECAR_SUFFIX } from './sidecar'
+import { readSidecar, SIDECAR_SUFFIX } from './sidecar'
 
 const byName = (a: { name: string }, b: { name: string }): number =>
   a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
@@ -29,19 +30,30 @@ export async function listFolder(dir: unknown): Promise<FolderListing> {
     if (!d.isFile()) continue
     const ext = extOf(d.name)
     if (!kindOf(ext)) continue
-    const edited = names.has(d.name + SIDECAR_SUFFIX)
+    const hasSidecar = names.has(d.name + SIDECAR_SUFFIX)
     pending.push(
-      Promise.all([fs.stat(full), edited ? fs.stat(full + SIDECAR_SUFFIX).catch(() => null) : null, kindOfFile(full)]).then(
-        ([s, e, kind]) => ({
-          name: d.name,
-          path: full,
-          ext,
-          kind: kind!,
-          size: s.size,
-          mtimeMs: s.mtimeMs,
-          edited,
-          editedAt: e ? Math.round(e.mtimeMs) : undefined
-        }),
+      Promise.all([
+        fs.stat(full),
+        hasSidecar ? fs.stat(full + SIDECAR_SUFFIX).catch(() => null) : null,
+        // A sidecar can hold only a location (Map view); that is not an edit
+        hasSidecar ? readSidecar(full + SIDECAR_SUFFIX).catch(() => null) : null,
+        kindOfFile(full)
+      ]).then(
+        ([s, e, side, kind]) => {
+          const edited = hasSidecar && (!side || !isDefault(side.params))
+          const entry: MediaEntry = {
+            name: d.name,
+            path: full,
+            ext,
+            kind: kind!,
+            size: s.size,
+            mtimeMs: s.mtimeMs,
+            edited,
+            editedAt: edited && e ? Math.round(e.mtimeMs) : undefined
+          }
+          if (side && side.location !== undefined) entry.location = side.location
+          return entry
+        },
         () => null
       )
     )

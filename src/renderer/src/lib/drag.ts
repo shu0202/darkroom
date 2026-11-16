@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 
 // Our own type, so drops from Finder or other apps are not mistaken for photos in this window
-const MIME = 'application/x-darkroom-files'
+export const MIME = 'application/x-darkroom-files'
 
 export function startFileDrag(e: React.DragEvent, paths: string[]): void {
   e.dataTransfer.setData(MIME, JSON.stringify(paths))
@@ -17,7 +17,7 @@ export function startFileDrag(e: React.DragEvent, paths: string[]): void {
   }
 }
 
-function readFileDrag(e: React.DragEvent): string[] | null {
+export function readFileDrag(e: React.DragEvent): string[] | null {
   try {
     const paths: unknown = JSON.parse(e.dataTransfer.getData(MIME))
     return Array.isArray(paths) && paths.every((p) => typeof p === 'string') && paths.length ? paths : null

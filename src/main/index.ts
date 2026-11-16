@@ -6,28 +6,47 @@ import { allowRoot, assertAllowed } from './access'
 import { kindOfFile } from './formats'
 import { getEditedFull, getEditedThumb } from './edited'
 import { allowExportFolder, exportPhoto, wasExported } from './export'
-import { getFullSource, getMeta, getPreview, getProxy, getThumb } from './images'
+import { getCentrePatch, getFullSource, getMeta, getPreview, getProxy, getThumb } from './images'
+import { locatePhotos, photoGeo, readTracks, setLocations } from './geo'
+import { searchPlaces } from './places'
+import { deleteLocation, listLocations, saveLocation } from './locations'
+import { mapServicesInfo, setMapServices } from './mapServices'
 import { allLabels, setLabels } from './labels'
 import { listFolder } from './library'
 import { buildMenu } from './menu'
 import { moveFiles } from './move'
-import { applyPresetToFiles, deletePreset, importPresets, listPresets, presetsDir, renamePreset, savePreset } from './presets'
+import {
+  applyPresetToFiles,
+  deletePreset,
+  importPresets,
+  listPresets,
+  presetsDir,
+  renamePreset,
+  renamePresetGroup,
+  savePreset,
+  setPresetFavorite,
+  setPresetGroup
+} from './presets'
 import { loadSettings, saveSettings } from './settings'
 import { profilesFor, readProfile } from './cameraProfiles'
 import { importLuts, listLuts, lutsDir, readLut } from './luts'
-import { decodeRaw, encodeLinear, rawBusy, stopRaw } from './raw'
+import { centrePatch, decodeRaw, encodeLinear, rawBusy, stopRaw } from './raw'
 import { registerRenderWorker } from './renderWorker'
+import { registerTileProtocol, TILE_SCHEME } from './tiles'
 import { loadEdit, saveEdit } from './sidecar'
+import { loadRoll, saveRoll } from './roll'
 import type { FolderListing } from '../shared/types'
+import { NOISE_PATCH_EDGE } from '../shared/edits'
 
 const MAX_RECENT = 10
 
-// photo://thumb|preview|proxy|full/?p=<path>
+// photo://thumb|preview|proxy|full/?p=<path>; tile://<server>/<z>/<x>/<y>.png (map tiles, see tiles.ts)
 protocol.registerSchemesAsPrivileged([
   {
     scheme: 'photo',
     privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true }
-  }
+  },
+  TILE_SCHEME
 ])
 
 let win: BrowserWindow | null = null
@@ -170,6 +189,15 @@ function registerPhotoProtocol(): void {
         })
       }
 
+      // A full-size square from the middle (Auto noise reduction): RAW as a linear decode, else PNG
+      if (url.hostname === 'patch') {
+        const body =
+          kind === 'raw' ? encodeLinear(centrePatch(await decodeRaw(file, 'full'), NOISE_PATCH_EDGE)) : await getCentrePatch(file, NOISE_PATCH_EDGE)
+        return new Response(new Uint8Array(body.buffer, body.byteOffset, body.byteLength), {
+          headers: { 'Content-Type': kind === 'raw' ? 'application/octet-stream' : 'image/png', 'Access-Control-Allow-Origin': '*' }
+        })
+      }
+
       let target: string | null
       const original = url.searchParams.get('orig') === '1'
       if (url.hostname === 'thumb')
@@ -225,11 +253,31 @@ function registerIpc(): void {
     return kind ? getMeta(abs, kind) : null
   })
 
+  ipcMain.handle('geo:locate', (_e, dir: unknown, subfolders: unknown) => locatePhotos(dir, subfolders))
+  ipcMain.handle('geo:set', (_e, changes: unknown) => setLocations(changes))
+  ipcMain.handle('geo:search', (_e, query: unknown) => searchPlaces(query))
+  ipcMain.handle('geo:photo', (_e, file: unknown) => photoGeo(file))
+  ipcMain.handle('locations:list', () => listLocations())
+  ipcMain.handle('locations:save', (_e, location: unknown) => saveLocation(location))
+  ipcMain.handle('locations:delete', (_e, id: unknown) => deleteLocation(id))
+  ipcMain.handle('geo:openTracks', async () => {
+    const opts: Electron.OpenDialogOptions = {
+      title: 'Load Tracklog',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'GPS tracklogs', extensions: ['gpx'] }]
+    }
+    const res = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+    return res.canceled || !res.filePaths.length ? null : readTracks(res.filePaths)
+  })
+  ipcMain.handle('geo:services', () => mapServicesInfo())
+  ipcMain.handle('geo:setServices', (_e, services: unknown) => setMapServices(services))
   ipcMain.handle('labels:set', (_e, dir: unknown, labels: unknown) => setLabels(assertAllowed(dir), labels))
   ipcMain.handle('labels:all', () => allLabels())
   ipcMain.handle('files:move', (_e, files: unknown, dest: unknown) => moveFiles(files, dest))
   ipcMain.handle('edits:load', (_e, file: unknown) => loadEdit(file))
   ipcMain.handle('edits:save', (_e, file: unknown, params: unknown) => saveEdit(file, params))
+  ipcMain.handle('roll:load', (_e, dir: unknown) => loadRoll(dir))
+  ipcMain.handle('roll:save', (_e, dir: unknown, roll: unknown) => saveRoll(dir, roll))
   ipcMain.handle('export:run', (e, file: unknown, options: unknown) =>
     exportPhoto(file, options, (progress) => {
       if (!e.sender.isDestroyed()) e.sender.send('export:progress', { path: file, progress })
@@ -244,15 +292,20 @@ function registerIpc(): void {
     if (wasExported(file)) shell.showItemInFolder(file)
   })
   ipcMain.handle('presets:list', () => listPresets())
-  ipcMain.handle('presets:save', (_e, name: unknown, groups: unknown, params: unknown) => savePreset(name, groups, params))
+  ipcMain.handle('presets:save', (_e, name: unknown, groups: unknown, params: unknown, group: unknown) => savePreset(name, groups, params, group))
   ipcMain.handle('presets:rename', (_e, id: unknown, name: unknown) => renamePreset(id, name))
+  ipcMain.handle('presets:favorite', (_e, id: unknown, favorite: unknown) => setPresetFavorite(id, favorite))
+  ipcMain.handle('presets:group', (_e, id: unknown, group: unknown) => setPresetGroup(id, group))
+  ipcMain.handle('presets:renameGroup', (_e, from: unknown, to: unknown) => renamePresetGroup(from, to))
   ipcMain.handle('presets:delete', (_e, id: unknown) => deletePreset(id))
   ipcMain.handle('presets:apply', (_e, id: unknown, files: unknown, amount: unknown) => applyPresetToFiles(id, files, amount))
   ipcMain.handle('presets:import', async () => {
     const opts: Electron.OpenDialogOptions = {
       title: 'Import Presets',
-      properties: ['openFile', 'multiSelections'],
-      filters: [{ name: 'Darkroom presets', extensions: ['json'] }]
+      message: 'Choose preset files or folders: Darkroom (.json), Lightroom and Camera Raw (.xmp, .lrtemplate)',
+      // macOS can pick files and folders in one dialog; Windows picks files
+      properties: process.platform === 'darwin' ? ['openFile', 'openDirectory', 'multiSelections'] : ['openFile', 'multiSelections'],
+      filters: [{ name: 'Presets', extensions: ['json', 'xmp', 'lrtemplate'] }]
     }
     const res = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
     return res.canceled || !res.filePaths.length ? null : importPresets(res.filePaths)
@@ -284,6 +337,7 @@ function registerIpc(): void {
 
 app.whenReady().then(() => {
   registerPhotoProtocol()
+  registerTileProtocol()
   registerIpc()
   registerRenderWorker()
   void refreshMenu()
