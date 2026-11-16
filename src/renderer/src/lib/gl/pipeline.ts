@@ -8,6 +8,8 @@ import { dcpName } from '../../../../shared/edits'
 import { isConverting, negativeSetup, profileTable, PROFILE_TABLE as NEG_TABLE, type ScanImage } from '../../../../shared/negative'
 import { apply, rawColorMatrix, type RawColor } from '../../../../shared/rawColor'
 import { dcpSetup, hueSatTexture, matchExposure, PROPHOTO_TO_SRGB } from './dcpColor'
+import { brushCanvas, brushKey, brushSize } from './brush'
+import { maskActive, MAX_COMPONENTS, type Mask } from '../../../../shared/masks'
 import { hueOffset, pointRef, toGl, whiteBalanceMatrix } from './color'
 import { frameSize, outputSize, warpMatrix } from './geometry'
 import type { EditSource } from './source'
@@ -21,6 +23,7 @@ import type { EditSource } from './source'
  *   develop: white balance, exposure; RAW: camera matrix, highlight shoulder, profile tone curve
  *   denoise: classic noise reduction (luminance, color) from wavelet levels made just before this
  *            pass (see denoiseLayer()); off while both sliders are 0
+ *   masks: before tone, one pass per mask with local adjustments (see applyMasks())
  *   tone: contrast, brightness, whites / blacks; highlights / shadows on an edge-aware base layer
  *         (fast guided filter of log luminance, made just before this pass: see baseLayer())
  *   curves · color: vibrance, saturation, color mixer, color balance · look: 3D LUT
@@ -145,6 +148,8 @@ export interface RenderOptions {
   fullFrame?: boolean
   /** Show which pixels a mixer range or point color changes */
   preview?: RangePreview | null
+  /** A mask to show as a red overlay (its id), like Lightroom's Show Overlay */
+  maskOverlay?: string | null
 }
 
 const VERT = `#version 300 es
@@ -338,6 +343,74 @@ export function autoDenoise(sigma: [number, number, number]): Pick<Detail, 'lumi
     color: chroma < 0.8 ? 0 : round5(10 + chroma * 6)
   }
 }
+
+/**
+ * One mask: its value from the components (in order: add = the larger, subtract = cut out), then
+ * local white balance, exposure, contrast, highlights / shadows / whites / blacks (the global
+ * formulas, per pixel) and saturation, mixed in by the mask value. Positions are in source pixels.
+ */
+const MASK_FRAG = `${HEAD}
+uniform int uCount;
+uniform float uKind[${MAX_COMPONENTS}];  // 0 linear, 1 radial, 2 brush
+uniform vec4 uA[${MAX_COMPONENTS}];      // linear: x0 y0 x1 y1 · radial: cx cy rx ry · brush: texture unit
+uniform vec4 uB[${MAX_COMPONENTS}];      // radial: angle, feather; all: mode (+1 add, −1 subtract), invert
+uniform sampler2D uBrush0;
+uniform sampler2D uBrush1;
+uniform sampler2D uBrush2;
+uniform sampler2D uBrush3;
+uniform vec2 uSize;
+uniform mat3 uWhite;
+uniform float uGain;
+uniform float uContrast;
+uniform vec4 uLight;     // highlights, shadows, whites, blacks; −1 … +1
+uniform float uSaturation;
+uniform float uOverlay;
+float brushAt(float unit) {
+  if (unit < 0.5) return texture(uBrush0, vUv).a;
+  if (unit < 1.5) return texture(uBrush1, vUv).a;
+  if (unit < 2.5) return texture(uBrush2, vUv).a;
+  return texture(uBrush3, vUv).a;
+}
+void main() {
+  vec3 c = texture(uInput, vUv).rgb;
+  vec2 p = vec2(vUv.x, 1.0 - vUv.y) * uSize;
+  float m = 0.0;
+  for (int i = 0; i < ${MAX_COMPONENTS}; i++) {
+    if (i >= uCount) break;
+    vec4 a = uA[i];
+    vec4 b = uB[i];
+    float v;
+    if (uKind[i] < 0.5) {
+      vec2 d = a.zw - a.xy;
+      float t = dot(p - a.xy, d) / max(dot(d, d), 1e-6);
+      v = 1.0 - smoothstep(0.0, 1.0, t);
+    } else if (uKind[i] < 1.5) {
+      vec2 q = p - a.xy;
+      float cs = cos(-b.x);
+      float sn = sin(-b.x);
+      q = vec2(cs * q.x - sn * q.y, sn * q.x + cs * q.y) / a.zw;
+      v = 1.0 - smoothstep(1.0 - max(b.y, 0.001), 1.0, length(q));
+    } else {
+      v = brushAt(a.x);
+    }
+    if (b.w > 0.5) v = 1.0 - v;
+    m = b.z > 0.0 ? max(m, v) : m * (1.0 - v);
+  }
+  // Local adjustments, the same formulas as the global sliders
+  vec3 a = max(uWhite * c * uGain, 0.0);
+  float y = max(dot(a, LUMA), 1e-6);
+  float e = pow(0.18 * pow(y / 0.18, uContrast), 1.0 / 2.2);
+  if (e < 1.0) e += 0.9 * (uLight.y * e * (1.0 - e) * (1.0 - e) + uLight.x * e * e * (1.0 - e));
+  float black = -0.1 * uLight.w;
+  float white = 1.0 - 0.15 * uLight.z;
+  e = max((e - black) / (white - black), 0.0);
+  a *= pow(e, 2.2) / y;
+  a = max(mix(vec3(dot(a, LUMA)), a, uSaturation), 0.0);
+  vec3 o = mix(c, a, clamp(m, 0.0, 1.0));
+  // Show Overlay: red where the mask is
+  if (uOverlay > 0.5) o = mix(o, vec3(0.75, 0.02, 0.02), 0.55 * clamp(m, 0.0, 1.0));
+  outColor = vec4(o, 1.0);
+}`
 
 export const PASSES: PassDef[] = [
   {
@@ -952,6 +1025,10 @@ export class EditPipeline {
   private targets: Target[] = []
   private tables = new Map<string, { key: string; texture: WebGLTexture }>()
   private cubes = new Map<string, WebGLTexture>()
+  /** Masks: the pass's program, one extra full-size target, and brush textures by component id */
+  private maskProgram: WebGLProgram | null = null
+  private maskTarget: Target | null = null
+  private brushTextures = new Map<string, { key: string; texture: WebGLTexture }>()
   /** Textures made during a render for a later pass (the base layer) */
   private runtime = new Map<string, WebGLTexture>()
   private blankTexture: WebGLTexture | null = null
@@ -1263,6 +1340,13 @@ export class EditPipeline {
           gl.viewport(0, 0, this.width, this.height)
         }
       }
+      // Masks: local adjustments on the linear image as it enters the tone pass, so the global
+      // tone curve, curves, color and LUT still apply on top (as in Lightroom)
+      if (p.def.name === 'tone') {
+        input = this.applyMasks(input, params, opts.maskOverlay ?? null, this.targets[(i - 1) % 2])
+        gl.bindVertexArray(this.vao)
+        gl.viewport(0, 0, this.width, this.height)
+      }
       // The edge-aware base layer for Highlights / Shadows, from the image as it enters the tone pass
       if (p.def.name === 'tone') {
         this.runtime.delete('base')
@@ -1473,6 +1557,120 @@ export class EditPipeline {
     this.targets = []
     this.disposeNrTargets()
     this.noise = null
+    if (this.maskTarget) {
+      gl.deleteFramebuffer(this.maskTarget.fbo)
+      gl.deleteTexture(this.maskTarget.texture)
+      this.maskTarget = null
+    }
+    for (const b of this.brushTextures.values()) gl.deleteTexture(b.texture)
+    this.brushTextures.clear()
+  }
+
+  /**
+   * Local adjustments: one full-size pass per mask that changes something (or is shown as an
+   * overlay), ping-pong between the input's own target and one extra target. Returns the result.
+   */
+  private applyMasks(input: WebGLTexture, params: EditParams, overlay: string | null, inputTarget: Target): WebGLTexture {
+    const masks = params.masks.list.filter((m) => maskActive(m) || (m.id === overlay && m.components.length > 0))
+    if (!masks.length) return input
+    const { gl } = this
+    this.maskProgram ??= this.linkBase(MASK_FRAG)
+    if (!this.maskTarget) {
+      const texture = this.texture()
+      if (this.floatTargets) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, this.width, this.height, 0, gl.RGBA, gl.HALF_FLOAT, null)
+      else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, this.width, this.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+      const fbo = gl.createFramebuffer()!
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0)
+      this.maskTarget = { texture, fbo }
+    }
+    const program = this.maskProgram
+    const loc = (n: string): WebGLUniformLocation | null => gl.getUniformLocation(program, n)
+    gl.viewport(0, 0, this.width, this.height)
+    gl.bindVertexArray(this.vao)
+    gl.useProgram(program)
+    let from = input
+    let to = this.maskTarget
+    let spare = inputTarget
+    for (const m of masks) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, to.fbo)
+      gl.activeTexture(gl.TEXTURE0)
+      gl.bindTexture(gl.TEXTURE_2D, from)
+      gl.uniform1i(loc('uInput'), 0)
+      this.setMaskUniforms(m, loc, maskActive(m), m.id === overlay)
+      gl.drawArrays(gl.TRIANGLES, 0, 3)
+      from = to.texture
+      ;[to, spare] = [spare, to]
+    }
+    return from
+  }
+
+  private setMaskUniforms(m: Mask, loc: (n: string) => WebGLUniformLocation | null, adjust: boolean, overlay: boolean): void {
+    const { gl } = this
+    const W = this.width
+    const H = this.height
+    const kinds: number[] = []
+    const a: number[] = []
+    const b: number[] = []
+    let brush = 0
+    for (const c of m.components.slice(0, MAX_COMPONENTS)) {
+      const sign = c.mode === 'subtract' ? -1 : 1
+      const inv = c.invert ? 1 : 0
+      if (c.kind === 'linear') {
+        kinds.push(0)
+        a.push(c.x0 * W, c.y0 * H, c.x1 * W, c.y1 * H)
+        b.push(0, 0, sign, inv)
+      } else if (c.kind === 'radial') {
+        kinds.push(1)
+        a.push(c.cx * W, c.cy * H, Math.max(1, c.rx * W), Math.max(1, c.ry * H))
+        b.push((c.angle * Math.PI) / 180, c.feather / 100, sign, inv)
+      } else {
+        // Each brush component has its own texture unit (1 … 4)
+        const [bw, bh] = brushSize(W, H)
+        const key = brushKey(c, bw, bh)
+        let t = this.brushTextures.get(c.id)
+        // Upload on the brush's own unit, so the input bound to unit 0 stays
+        gl.activeTexture(gl.TEXTURE1 + brush)
+        if (!t || t.key !== key) {
+          const texture = t?.texture ?? this.texture()
+          gl.bindTexture(gl.TEXTURE_2D, texture)
+          gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true)
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, brushCanvas(c, W, H))
+          gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
+          t = { key, texture }
+          this.brushTextures.set(c.id, t)
+        }
+        gl.activeTexture(gl.TEXTURE1 + brush)
+        gl.bindTexture(gl.TEXTURE_2D, t.texture)
+        kinds.push(2)
+        a.push(brush, 0, 0, 0)
+        b.push(0, 0, sign, inv)
+        brush++
+      }
+    }
+    for (let i = 0; i < 4; i++) {
+      gl.uniform1i(loc(`uBrush${i}`), 1 + i)
+      // Units without a brush get a blank texture, so every sampler has one
+      if (i >= brush) {
+        gl.activeTexture(gl.TEXTURE1 + i)
+        gl.bindTexture(gl.TEXTURE_2D, this.blank())
+      }
+    }
+    const pad = (v: number[], n: number): number[] => [...v, ...new Array(Math.max(0, n - v.length)).fill(0)]
+    gl.uniform1i(loc('uCount'), kinds.length)
+    gl.uniform1fv(loc('uKind'), pad(kinds, MAX_COMPONENTS))
+    gl.uniform4fv(loc('uA'), pad(a, MAX_COMPONENTS * 4))
+    gl.uniform4fv(loc('uB'), pad(b, MAX_COMPONENTS * 4))
+    gl.uniform2f(loc('uSize'), W, H)
+    // Amount scales every adjustment
+    const k = adjust ? m.amount / 100 : 0
+    const j = m.adjust
+    gl.uniformMatrix3fv(loc('uWhite'), false, toGl(whiteBalanceMatrix(j.temperature * k, j.tint * k)))
+    gl.uniform1f(loc('uGain'), Math.pow(2, j.exposure * k))
+    gl.uniform1f(loc('uContrast'), 1 + ((j.contrast * k) / 100) * 0.6)
+    gl.uniform4f(loc('uLight'), (j.highlights * k) / 100, (j.shadows * k) / 100, (j.whites * k) / 100, (j.blacks * k) / 100)
+    gl.uniform1f(loc('uSaturation'), 1 + (j.saturation * k) / 100)
+    gl.uniform1f(loc('uOverlay'), overlay ? 1 : 0)
   }
 
   /** A 1 × 1 texture for a sampler whose texture was not made in this render */

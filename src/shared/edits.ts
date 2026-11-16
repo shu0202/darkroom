@@ -1,3 +1,4 @@
+import { defaultMasks, normalizeMasks, type Masks } from './masks'
 import { defaultNegative, normalizeNegative, type Negative } from './negative'
 
 /**
@@ -200,6 +201,8 @@ export interface EditParams {
   pointColor: { points: PointColor[] }
   effects: Effects
   detail: Detail
+  /** Local adjustments (src/shared/masks.ts) */
+  masks: Masks
 }
 
 export type EditGroup = keyof EditParams
@@ -303,7 +306,8 @@ export const defaultParams = (): EditParams => ({
   colorMixer: mixer(),
   pointColor: { points: [] },
   effects: defaultEffects(),
-  detail: defaultDetail()
+  detail: defaultDetail(),
+  masks: defaultMasks()
 })
 
 const clamp = (v: unknown, min: number, max: number, fallback: number): number =>
@@ -450,7 +454,8 @@ export function normalizeParams(raw: unknown): EditParams {
       color: clamp(det.color, 0, 100, 0),
       colorDetail: clamp(det.colorDetail, 0, 100, 50),
       smoothness: clamp(det.smoothness, 0, 100, 50)
-    }
+    },
+    masks: normalizeMasks(p.masks)
   }
 }
 

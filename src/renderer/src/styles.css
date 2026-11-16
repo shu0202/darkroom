@@ -2996,3 +2996,182 @@ button.chip.more:hover {
 .roll-sheet-foot > span {
   flex: 1;
 }
+
+/* Masks: overlay on the photo (pins, handles, brush cursor) */
+.edit-stage > .mask-layer {
+  grid-area: auto;
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+.mask-layer.capture {
+  pointer-events: auto;
+  cursor: crosshair;
+}
+.mask-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.mask-line {
+  stroke: rgba(255, 255, 255, 0.75);
+  stroke-width: 1;
+  filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.8));
+}
+.mask-line.strong {
+  stroke: #fff;
+  stroke-width: 1.5;
+}
+.mask-line.faint {
+  stroke-dasharray: 4 4;
+}
+.mask-handle {
+  fill: #fff;
+  stroke: rgba(0, 0, 0, 0.6);
+  stroke-width: 1;
+  cursor: move;
+  pointer-events: auto;
+}
+.mask-handle.center {
+  fill: var(--accent);
+  stroke: #fff;
+  stroke-width: 2;
+}
+.mask-handle.rotate {
+  fill: #fff;
+  cursor: grab;
+}
+.mask-pin {
+  fill: #444;
+  stroke: #fff;
+  stroke-width: 2;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.mask-pin.selected {
+  fill: var(--accent);
+}
+.mask-brush circle {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 1;
+  filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.9));
+}
+.mask-brush circle.inner {
+  stroke-dasharray: 3 3;
+  opacity: 0.7;
+}
+.mask-brush.erase circle {
+  stroke: #ff8a8a;
+}
+
+/* Masks panel */
+.mask-new {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 8px;
+}
+.mask-new > span {
+  width: 60px;
+}
+.mask-tool {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 28px;
+  padding: 0;
+  color: var(--muted);
+  background: var(--tile);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.mask-tool:hover:not(:disabled),
+.mask-tool.active {
+  color: var(--text);
+  border-color: var(--accent);
+}
+.mask-tool:disabled {
+  opacity: 0.35;
+}
+.mask-list,
+.mask-components {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.mask-row,
+.mask-comp {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 4px;
+}
+.mask-row.selected,
+.mask-comp.selected {
+  background: var(--tile);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.mask-name,
+.mask-comp-name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 4px;
+  background: none;
+  border: none;
+  font-size: 12px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mask-name-input {
+  flex: 1;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--tile);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 4px 6px;
+}
+.mask-eye,
+.mask-delete {
+  color: var(--muted);
+}
+.mask-eye:hover,
+.mask-delete:hover {
+  color: var(--text);
+}
+.mask-invert {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.mask-invert input,
+.mask-overlay-toggle input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.mask-overlay-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 10px;
+  font-size: 12px;
+}
+.mask-empty {
+  margin: 0 0 8px;
+}
+.mask-brush-settings p {
+  margin: 2px 0 8px;
+}

@@ -2,6 +2,7 @@ import { defaultParams, sameParams, type EditGroup, type EditParams } from '../.
 
 // History labels for each group and each value in it, in panel order
 const NAMES: Record<EditGroup, { name: string; keys: Record<string, string> }> = {
+  masks: { name: 'Masks', keys: { list: 'Masks' } },
   negative: {
     name: 'Negative',
     keys: {

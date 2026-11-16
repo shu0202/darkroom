@@ -45,11 +45,12 @@ export const PRESET_GROUPS: { group: EditGroup; label: string }[] = [
   { group: 'colorBalance', label: 'Color Grading' },
   { group: 'effects', label: 'Grain & Vignette' },
   { group: 'detail', label: 'Noise Reduction' },
+  { group: 'masks', label: 'Masks' },
   { group: 'geometry', label: 'Crop & Rotate' }
 ]
 
 /** Crop and rotation belong to one photo, so the save form leaves them out unless asked */
-export const PHOTO_ONLY_GROUPS: readonly EditGroup[] = ['geometry']
+export const PHOTO_ONLY_GROUPS: readonly EditGroup[] = ['geometry', 'masks']
 
 const KNOWN = new Set(PRESET_GROUPS.map((g) => g.group))
 
@@ -93,8 +94,9 @@ const lerp = (a: number, b: number, t: number): number => a + (b - a) * t
 function mixGroup(group: EditGroup, base: unknown, target: unknown, t: number): unknown {
   if (t === 0) return base
   switch (group) {
-    // Crop and rotation cannot be "half applied"
+    // Crop, rotation and mask shapes cannot be "half applied"
     case 'geometry':
+    case 'masks':
       return target
     case 'curves': {
       const b = base as Curves

@@ -15,6 +15,9 @@ import NegativePanel from './NegativePanel'
 import RollSheet from './RollSheet'
 import HistoryPanel, { type Snapshot } from './HistoryPanel'
 import PresetPanel from './PresetPanel'
+import MasksPanel from './MasksPanel'
+import MaskOverlay, { type BrushSettings, type MaskCreate } from './MaskOverlay'
+import type { Mask, MaskComponent } from '../../../shared/masks'
 import { fitAspect, flipGeometry, frameSize, outputToSource, rotateGeometry } from '../lib/gl/geometry'
 import { autoDenoise, EditPipeline, type Histogram, type RangePreview } from '../lib/gl/pipeline'
 import { mixWeights } from '../lib/mixer'
@@ -60,7 +63,7 @@ const ASPECTS: { label: string; value: number | null }[] = [
 ]
 
 /** Tools in the rail at the right edge, like Lightroom's tool strip */
-type Tool = 'develop' | 'edit' | 'crop' | 'presets' | 'history'
+type Tool = 'develop' | 'edit' | 'crop' | 'masks' | 'presets' | 'history'
 
 const TOOLS: { id: Tool; label: string; key: string; icon: React.ReactNode }[] = [
   {
@@ -88,6 +91,18 @@ const TOOLS: { id: Tool; label: string; key: string; icon: React.ReactNode }[] =
     )
   },
   { id: 'crop', label: 'Crop & Rotate', key: 'C', icon: <path d="M7 3v14h14M3 7h14v14" /> },
+  {
+    id: 'masks',
+    label: 'Masks',
+    key: '⇧W',
+    icon: (
+      <>
+        <circle cx="10" cy="12" r="6.5" />
+        <path d="M14 6.6a6.5 6.5 0 0 1 0 10.8" strokeDasharray="1.6 2" />
+        <circle cx="16.5" cy="12" r="4" fill="currentColor" stroke="none" opacity="0.35" />
+      </>
+    )
+  },
   {
     id: 'presets',
     label: 'Presets',
@@ -138,6 +153,12 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
   const [sliderDrag, setSliderDrag] = useState<'mixer' | 'point' | null>(null)
   const [pointIndex, setPointIndex] = useState(0)
   const [tool, setTool] = useState<Tool>('edit')
+  // Masks tool: the selected mask and component, what a drag on the photo draws, the overlay and the brush
+  const [maskSel, setMaskSel] = useState<string | null>(null)
+  const [maskComp, setMaskComp] = useState<string | null>(null)
+  const [maskCreate, setMaskCreate] = useState<MaskCreate | null>(null)
+  const [maskOverlay, setMaskOverlay] = useState(false)
+  const [brush, setBrush] = useState<BrushSettings>({ size: 0.05, feather: 50, flow: 100 })
   // Develop tool: the scan at a small size (film base and levels are measured on it), the film base
   // eyedropper, the plain-scan view, the folder's roll settings and the roll sheet
   const [scan, setScan] = useState<ScanImage | null>(null)
@@ -297,6 +318,8 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
   useEffect(() => {
     if (!ready) return
     if (frame.current !== null) cancelAnimationFrame(frame.current)
+    // Show Overlay: the selected mask in red (both renders below draw the canvas, so both get it)
+    const overlayMask = tool === 'masks' && maskOverlay && !compare ? maskSel : null
     // "Before" keeps the crop, so the two views line up
     const shown = compare
       ? { ...defaultParams(), geometry: params.geometry }
@@ -307,18 +330,18 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
           : params
     frame.current = requestAnimationFrame(() => {
       frame.current = null
-      pipelineRef.current?.render(shown, { fullFrame: cropping, preview: compare ? null : preview })
+      pipelineRef.current?.render(shown, { fullFrame: cropping, preview: compare ? null : preview, maskOverlay: overlayMask })
     })
     // The histogram needs a GPU read-back, so it follows the edits a moment later, not every frame
     if (compare) return
     // This render also draws the canvas, so it draws what is shown (a hovered preset too); the
     // curve editor's histogram keeps following the photo's own edits only
     const t = window.setTimeout(() => {
-      const h = pipelineRef.current?.render(shown, { histogramAfter: 'tone', fullFrame: cropping, preview })
+      const h = pipelineRef.current?.render(shown, { histogramAfter: 'tone', fullFrame: cropping, preview, maskOverlay: overlayMask })
       if (h && shown === params) setHistogram(h)
     }, HISTOGRAM_DELAY_MS)
     return () => clearTimeout(t)
-  }, [params, compare, ready, cropping, preview, hoverPreset, tool, sourceImg, lutReady, scanView])
+  }, [params, compare, ready, cropping, preview, hoverPreset, tool, sourceImg, lutReady, scanView, maskOverlay, maskSel])
 
   // The scan at a small size, for the Develop tool; RAW files wait for the full decode (the
   // embedded JPEG is already a rendered picture, not the scan's light)
@@ -436,6 +459,24 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
     const onDown = (e: KeyboardEvent): void => {
       // The export dialog handles its own keys
       if (exporting) return
+      // Masks: Esc stops drawing (not the editor), O shows the overlay, [ ] change the brush size
+      if (tool === 'masks' && !isTyping(document.activeElement)) {
+        if (e.key === 'Escape' && maskCreate) {
+          e.stopPropagation()
+          setMaskCreate(null)
+          return
+        }
+        if ((e.key === 'o' || e.key === 'O') && !e.metaKey && !e.ctrlKey) {
+          e.stopPropagation()
+          setMaskOverlay((v) => !v)
+          return
+        }
+        if (e.key === '[' || e.key === ']') {
+          e.stopPropagation()
+          setBrush((b) => ({ ...b, size: Math.min(0.3, Math.max(0.005, b.size * (e.key === ']' ? 1.15 : 1 / 1.15))) }))
+          return
+        }
+      }
       if ((picking || targeting || basePicking) && e.key === 'Escape') {
         e.stopPropagation()
         setPicking(false)
@@ -469,6 +510,9 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
       } else if (e.key === 'V' && e.shiftKey && !e.metaKey && !e.ctrlKey && !isTyping(document.activeElement)) {
         e.stopPropagation()
         pickTool('history')
+      } else if (e.key === 'W' && e.shiftKey && !e.metaKey && !e.ctrlKey && !isTyping(document.activeElement)) {
+        e.stopPropagation()
+        pickTool('masks')
       } else if (e.key === 'P' && e.shiftKey && !e.metaKey && !e.ctrlKey && !isTyping(document.activeElement)) {
         e.stopPropagation()
         pickTool('presets')
@@ -486,10 +530,22 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
       window.removeEventListener('keydown', onDown, true)
       window.removeEventListener('keyup', onUp, true)
     }
-  }, [close, cropping, toggleCrop, pickTool, exporting, picking, targeting, basePicking])
+  }, [close, cropping, toggleCrop, pickTool, exporting, picking, targeting, basePicking, tool, maskCreate])
 
   const change = <G extends 'whiteBalance' | 'tone' | 'light' | 'color'>(group: G, key: keyof EditParams[G], value: number): void =>
     set({ ...params, [group]: { ...params[group], [key]: value } })
+
+  // Masks: live changes go through set(); a drag or a click ends with commit() as one undo step
+  const setMasks = (list: Mask[]): void => set({ ...params, masks: { list } })
+  const addMaskComponent = (c: MaskComponent): void => {
+    if (!maskSel) return
+    setMasks(params.masks.list.map((m) => (m.id === maskSel ? { ...m, components: [...m.components, c] } : m)))
+    setMaskComp(c.id)
+    // One drag draws one gradient; the brush keeps painting into its component
+    setMaskCreate(null)
+  }
+  const changeMaskComponent = (c: MaskComponent): void =>
+    setMasks(params.masks.list.map((m) => (m.id === maskSel ? { ...m, components: m.components.map((x) => (x.id === c.id ? c : x)) } : m)))
 
   const resetGroup = (group: keyof EditParams): void => commit({ ...params, [group]: defaultParams()[group] })
 
@@ -786,6 +842,28 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
             </div>
           )}
           {scanView && <span className="compare-tag">Negative</span>}
+          {ready && tool === 'masks' && !compare && (
+            <MaskOverlay
+              canvas={canvasRef.current}
+              holder={holderRef.current}
+              src={srcSize}
+              geometry={params.geometry}
+              masks={params.masks.list}
+              selected={maskSel}
+              component={maskComp}
+              create={maskCreate}
+              brush={brush}
+              erase={altDown}
+              onSelect={(m, c) => {
+                setMaskSel(m)
+                setMaskComp(c)
+                setMaskCreate(null)
+              }}
+              onCreated={addMaskComponent}
+              onChange={changeMaskComponent}
+              onCommit={(label) => commit(undefined, label)}
+            />
+          )}
           {ready && cropping && (
             <CropOverlay
               canvas={canvasRef.current}
@@ -1216,6 +1294,28 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
             </>
           )}
 
+          {tool === 'masks' && (
+            <Section title="Masks">
+              <MasksPanel
+                masks={params.masks.list}
+                selected={maskSel}
+                component={maskComp}
+                create={maskCreate}
+                overlay={maskOverlay}
+                brush={brush}
+                onChange={setMasks}
+                onCommit={(list, label) => commit(list ? { ...params, masks: { list } } : undefined, label)}
+                onSelect={(m, c) => {
+                  setMaskSel(m)
+                  setMaskComp(c)
+                }}
+                onCreate={setMaskCreate}
+                onOverlay={setMaskOverlay}
+                onBrush={setBrush}
+              />
+            </Section>
+          )}
+
           {tool === 'presets' && (
             <Section title="Presets">
               <PresetPanel
@@ -1254,7 +1354,9 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
                 ? EDIT_GROUPS.some((g) => !isDefaultGroup(g))
                 : t.id === 'develop'
                   ? params.negative.type !== 'none'
-                  : t.id === 'crop' && !isDefaultGroup('geometry')
+                  : t.id === 'masks'
+                    ? params.masks.list.some((m) => m.components.length > 0)
+                    : t.id === 'crop' && !isDefaultGroup('geometry')
             return (
               <button
                 key={t.id}
