@@ -61,8 +61,11 @@ const api: DarkroomApi = {
     return () => ipcRenderer.removeListener('view:zoom', listener)
   },
   listPresets: () => ipcRenderer.invoke('presets:list'),
-  savePreset: (name, groups, params) => ipcRenderer.invoke('presets:save', name, groups, params),
+  savePreset: (name, groups, params, group) => ipcRenderer.invoke('presets:save', name, groups, params, group),
   renamePreset: (id, name) => ipcRenderer.invoke('presets:rename', id, name),
+  setPresetFavorite: (id, favorite) => ipcRenderer.invoke('presets:favorite', id, favorite),
+  setPresetGroup: (id, group) => ipcRenderer.invoke('presets:group', id, group),
+  renamePresetGroup: (from, to) => ipcRenderer.invoke('presets:renameGroup', from, to),
   deletePreset: (id) => ipcRenderer.invoke('presets:delete', id),
   importPresets: () => ipcRenderer.invoke('presets:import'),
   revealPresets: () => ipcRenderer.invoke('presets:reveal'),

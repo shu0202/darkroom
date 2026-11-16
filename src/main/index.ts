@@ -15,7 +15,18 @@ import { allLabels, setLabels } from './labels'
 import { listFolder } from './library'
 import { buildMenu } from './menu'
 import { moveFiles } from './move'
-import { applyPresetToFiles, deletePreset, importPresets, listPresets, presetsDir, renamePreset, savePreset } from './presets'
+import {
+  applyPresetToFiles,
+  deletePreset,
+  importPresets,
+  listPresets,
+  presetsDir,
+  renamePreset,
+  renamePresetGroup,
+  savePreset,
+  setPresetFavorite,
+  setPresetGroup
+} from './presets'
 import { loadSettings, saveSettings } from './settings'
 import { profilesFor, readProfile } from './cameraProfiles'
 import { importLuts, listLuts, lutsDir, readLut } from './luts'
@@ -281,15 +292,20 @@ function registerIpc(): void {
     if (wasExported(file)) shell.showItemInFolder(file)
   })
   ipcMain.handle('presets:list', () => listPresets())
-  ipcMain.handle('presets:save', (_e, name: unknown, groups: unknown, params: unknown) => savePreset(name, groups, params))
+  ipcMain.handle('presets:save', (_e, name: unknown, groups: unknown, params: unknown, group: unknown) => savePreset(name, groups, params, group))
   ipcMain.handle('presets:rename', (_e, id: unknown, name: unknown) => renamePreset(id, name))
+  ipcMain.handle('presets:favorite', (_e, id: unknown, favorite: unknown) => setPresetFavorite(id, favorite))
+  ipcMain.handle('presets:group', (_e, id: unknown, group: unknown) => setPresetGroup(id, group))
+  ipcMain.handle('presets:renameGroup', (_e, from: unknown, to: unknown) => renamePresetGroup(from, to))
   ipcMain.handle('presets:delete', (_e, id: unknown) => deletePreset(id))
   ipcMain.handle('presets:apply', (_e, id: unknown, files: unknown, amount: unknown) => applyPresetToFiles(id, files, amount))
   ipcMain.handle('presets:import', async () => {
     const opts: Electron.OpenDialogOptions = {
       title: 'Import Presets',
-      properties: ['openFile', 'multiSelections'],
-      filters: [{ name: 'Darkroom presets', extensions: ['json'] }]
+      message: 'Choose preset files or folders: Darkroom (.json), Lightroom and Camera Raw (.xmp, .lrtemplate)',
+      // macOS can pick files and folders in one dialog; Windows picks files
+      properties: process.platform === 'darwin' ? ['openFile', 'openDirectory', 'multiSelections'] : ['openFile', 'multiSelections'],
+      filters: [{ name: 'Presets', extensions: ['json', 'xmp', 'lrtemplate'] }]
     }
     const res = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
     return res.canceled || !res.filePaths.length ? null : importPresets(res.filePaths)

@@ -261,11 +261,19 @@ export interface DarkroomApi {
   /** Every preset in the presets folder, by name */
   listPresets(): Promise<Preset[]>
   /** Saves the chosen groups of `params` as a preset; a preset with the same name is replaced */
-  savePreset(name: string, groups: EditGroup[], params: EditParams): Promise<Preset>
+  savePreset(name: string, groups: EditGroup[], params: EditParams, group?: string | null): Promise<Preset>
   renamePreset(id: string, name: string): Promise<Preset>
+  setPresetFavorite(id: string, favorite: boolean): Promise<Preset>
+  /** Moves a preset to another group; null or '' = no group */
+  setPresetGroup(id: string, group: string | null): Promise<Preset>
+  /** Renames a group: every preset in it moves to the new name */
+  renamePresetGroup(from: string, to: string): Promise<void>
   deletePreset(id: string): Promise<void>
-  /** Picks preset files in a dialog and copies them into the presets folder; null when cancelled */
-  importPresets(): Promise<{ imported: number; skipped: number } | null>
+  /**
+   * Picks preset files or folders in a dialog (Darkroom .json, Lightroom / Camera Raw .xmp and
+   * .lrtemplate) and copies them into the presets folder; null when cancelled
+   */
+  importPresets(): Promise<PresetImport | null>
   /** Opens the presets folder in Finder / Explorer */
   revealPresets(): Promise<void>
   /** Applies a preset to the saved edits of each photo, at `amount` percent (0–200, default 100) */
@@ -300,6 +308,15 @@ export interface LutInfo {
   name: string
   /** Points per side */
   size: number
+}
+
+/** The result of a preset import */
+export interface PresetImport {
+  imported: number
+  /** Files that were not imported: "file name: reason" */
+  failed: string[]
+  /** Lightroom settings that Darkroom does not have, with the number of presets that used them */
+  left: Record<string, number>
 }
 
 /** One photo a preset was applied to, with its edits from before (null = it had none) */

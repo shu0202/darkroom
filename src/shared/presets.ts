@@ -23,6 +23,10 @@ export interface Preset {
   id: string
   name: string
   version: number
+  /** The group it is listed under (Lightroom's preset groups), or null for none */
+  group: string | null
+  /** Listed again at the top, under Favorites */
+  favorite: boolean
   /** The groups this preset sets, in the order of PRESET_GROUPS */
   groups: EditGroup[]
   /** Only the groups in `groups` */
@@ -61,7 +65,19 @@ export function readPreset(raw: unknown, id: string): Preset | null {
   const groups = Array.isArray(o.groups) ? o.groups.filter((g): g is EditGroup => KNOWN.has(g as EditGroup)) : []
   if (!groups.length) return null
   const name = typeof o.name === 'string' && o.name.trim() ? o.name.trim().slice(0, 80) : id
-  return { id, name, version: typeof o.version === 'number' ? o.version : PRESET_VERSION, ...pick(normalizeParams(o.params), groups) }
+  return {
+    id,
+    name,
+    group: cleanGroup(o.group),
+    favorite: o.favorite === true,
+    version: typeof o.version === 'number' ? o.version : PRESET_VERSION,
+    ...pick(normalizeParams(o.params), groups)
+  }
+}
+
+/** A group name: trimmed, at most 60 characters; empty = no group */
+export function cleanGroup(raw: unknown): string | null {
+  return typeof raw === 'string' && raw.trim() ? raw.trim().replace(/\s+/g, ' ').slice(0, 60) : null
 }
 
 /** The groups of `params` that a preset keeps, in a fixed order */

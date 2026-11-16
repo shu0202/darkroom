@@ -3175,3 +3175,129 @@ button.chip.more:hover {
 .mask-brush-settings p {
   margin: 2px 0 8px;
 }
+
+/* Presets: search, groups (Favorites, each group, User Presets) */
+.preset-tools {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.preset-tools .preset-view {
+  margin-bottom: 0;
+}
+.preset-search {
+  width: 100%;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--tile);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 5px 8px;
+}
+.preset-scroll {
+  max-height: 460px;
+  overflow-y: auto;
+  margin-bottom: 6px;
+}
+.preset-scroll .preset-list,
+.preset-scroll .preset-list.grid {
+  max-height: none;
+  overflow: visible;
+  margin: 0 0 4px;
+}
+.preset-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 2px;
+  background: none;
+  border: none;
+  font-size: 12px;
+  text-align: left;
+  color: var(--text);
+}
+.preset-group-head:hover {
+  background: var(--tile);
+  border-radius: 4px;
+}
+.preset-caret {
+  width: 10px;
+  color: var(--muted);
+}
+.preset-group-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.preset-star {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  font-size: 10px;
+  color: var(--accent);
+  pointer-events: none;
+}
+.preset-list.grid .preset-star {
+  top: 8px;
+  left: 8px;
+  right: auto;
+  transform: none;
+  text-shadow: 0 0 3px #000;
+}
+.preset-item:hover .preset-star {
+  visibility: hidden;
+}
+.preset-actions button.icon.on {
+  color: var(--accent);
+}
+.preset-edit {
+  padding: 4px;
+  grid-column: 1 / -1;
+}
+.preset-item:has(.preset-edit) {
+  grid-column: 1 / -1;
+}
+.preset-message {
+  margin: 6px 0 0;
+}
+.preset-details ul {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  max-height: 120px;
+  overflow-y: auto;
+  color: var(--muted);
+}
+
+/* Film conversion: the Ignore border, a dashed line around the measured area */
+.edit-stage > .border-overlay {
+  /* No grid placement: a placed grid child would be positioned inside the stage padding */
+  grid-area: auto;
+}
+.border-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.border-overlay-band {
+  fill: rgba(0, 0, 0, 0.28);
+}
+.border-overlay-line {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.9);
+  stroke-width: 1;
+  stroke-dasharray: 5 4;
+}
+.border-overlay-line.dark {
+  stroke: rgba(0, 0, 0, 0.6);
+  stroke-width: 2;
+  stroke-dasharray: none;
+}

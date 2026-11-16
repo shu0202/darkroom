@@ -6,6 +6,7 @@ import { originalThumbUrl, patchUrl, proxyUrl, rawUrl } from '../lib/format'
 import ColorGrading from './ColorGrading'
 import ColorMixer from './ColorMixer'
 import PointColor from './PointColor'
+import BorderOverlay from './BorderOverlay'
 import CropOverlay from './CropOverlay'
 import CurveEditor from './CurveEditor'
 import ExportDialog from './ExportDialog'
@@ -420,7 +421,9 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
     if (applied && params !== applied.result) setApplied(null)
   }, [params, applied])
 
-  const presetThumbs = usePresetThumbs(sourceImg, params, presets.presets, tool === 'presets')
+  // The presets the panel shows (open groups, search); only those get thumbnails
+  const [shownPresets, setShownPresets] = useState<Preset[]>([])
+  const presetThumbs = usePresetThumbs(sourceImg, params, shownPresets, tool === 'presets')
 
   const applyFromPanel = (p: Preset): void => {
     setHoverPreset(null)
@@ -842,6 +845,9 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
             </div>
           )}
           {scanView && <span className="compare-tag">Negative</span>}
+          {ready && tool === 'develop' && !compare && params.negative.type !== 'none' && (
+            <BorderOverlay canvas={canvasRef.current} holder={holderRef.current} src={srcSize} geometry={params.geometry} border={params.negative.border} />
+          )}
           {ready && tool === 'masks' && !compare && (
             <MaskOverlay
               canvas={canvasRef.current}
@@ -1325,6 +1331,7 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
                 onHover={setHoverPreset}
                 onApply={applyFromPanel}
                 thumbs={presetThumbs}
+                onShown={setShownPresets}
                 applied={applied && { id: applied.preset.id, name: applied.preset.name, amount: applied.amount }}
                 onAmount={setPresetAmount}
               />

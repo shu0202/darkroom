@@ -162,7 +162,7 @@ Estimate: 3–6 weeks.
   - [x] Film type: color negative, B&W negative, slide (positive)
   - [x] Film base: eyedropper button (with a loupe, 9 × 9 px average, warns when the area is not even) or **Auto**: the most common colour among the brightest film pixels in the outer 12 % of the scan; plain light through holes (near the light level in every channel, about neutral) and black are left out
   - [x] Inversion in log space per channel (density above the base), auto black / white points per channel (Black clip / White clip, 0–2 %), then back to linear light over a print-like scene range (1.2–2.2 log10); pixels thinner than the base (half-lit hole edges) do not count
-  - [x] **Ignore border** (0–25 % per side) leaves the rebate and sprocket holes out of the levels; a dashed-line overlay is not done
+  - [x] **Ignore border** (0–25 % per side) leaves the rebate and sprocket holes out of the levels; a dashed line on the photo shows the measured area (the band outside it is darkened a little; it follows crop and rotation; `BorderOverlay.tsx`)
   - [x] Tone profiles: Neutral, Frontier-like, Noritsu-like, Linear (per-channel curve in gamma 2.2 space + saturation); thumbnails drawn on the CPU from the scan
   - [x] Color after inversion: Temperature / Tint (the White Balance values), Shadow color and Highlight color (cool ↔ warm crossover)
   - [x] Roll sync: **This frame / Whole roll** in the panel; the roll sheet reads every frame of the folder, marks frames whose film base has another colour (> 5 %, brightness divided out), levels from the reference or the median of the synced frames, and **Sync** writes the settings into each frame's sidecar plus `darkroom-roll.json` in the folder
@@ -170,7 +170,7 @@ Estimate: 3–6 weeks.
   - [x] First pass of the pipeline (`negative`); when it converts, the develop pass skips the camera matrix, profile and base exposure, and a full-size RAW decode keeps the as-shot white balance
   - [x] Sidecar group `negative`; **Negative** button in the editor bar shows the plain scan
   - Tested on RAW camera scans (Canon CR3: Kodak Gold 200 × 2 from one roll, Ilford HP5) and JPEG strip scans
-  - Not done yet: Split (negative | positive) view, filmstrip of the roll in the editor, dashed analysis-area overlay
+  - Not done yet: Split (negative | positive) view, filmstrip of the roll in the editor
 - [x] **Basic denoise** (classic, no AI): **Detail** section in the Edit panel, after Effects, like Lightroom's Detail panel. The AI denoise stays in phase 6
   - [x] Sliders as in Lightroom: **Luminance**, **Detail** (50), **Contrast** (0); **Color**, **Detail** (50), **Smoothness** (50); all 0–100. Each Detail / Contrast / Smoothness is greyed out while its main slider is 0. Lightroom sets Color to 25 for RAW files; here it is 0, so old edits do not change.
   - [x] New `denoise` pass between `develop` and `tone` (linear light, white balance applied; before contrast, curves and the LUT; grain is added after it). The passes run only when Luminance or Color is above 0, and only with float targets (else the photo stays as it is)
@@ -192,8 +192,16 @@ Estimate: 3–6 weeks.
   - [x] Sidecar group `masks`; also a preset group (not checked at the start, like Crop & Rotate; the preset Amount does not blend mask shapes); every drag or click is one undo step with its name ("Linear Gradient", "Brush", "Mask Exposure", …)
   - [x] Tested on a grey photo with real mouse drags: linear +1 EV fades smoothly to none; radial −1 EV inside, inverted outside; a brush stroke changes only under it, Alt erases a gap; a subtracted radial cuts a hole; the overlay is red only in the mask; after a quarter turn the brush stroke moves with the photo; export = editor (mean difference 0.02 / 255)
   - [ ] Later: Presence sliders in masks (Texture, Clarity, Dehaze; with the Camera Raw tools at the end), a mask Curve, Color tint, Noise / Sharpness; Brush Density, Auto Mask (edges) and Brush A / B; Range masks (luminance / color); intersect; overlay colour choice; AI masks (Subject, Sky) are in phase 6
-- [ ] Lightroom `.xmp` / `.lrtemplate` preset import (approximate mapping): after masks, so presets with Clarity, Texture, Dehaze and masks lose less
-  - [ ] Preset groups (an imported pack keeps its group name), favorites and search, for large preset collections
+- [x] **Lightroom / Camera Raw preset import** (`.xmp` and Lightroom Classic's `.lrtemplate`; approximate mapping): **Import…** in the Presets panel takes files or folders (macOS; Windows: files), together with Darkroom `.json` presets (`src/shared/lightroom.ts`, `xml.ts`, `lua.ts`; `importPresets()` in `src/main/presets.ts`)
+  - [x] Own small readers, no new dependency: an XMP (XML) reader and a Lua table reader for `.lrtemplate` (literals only, no code runs)
+  - [x] Copied as they are (same names and ranges): Exposure, Contrast, Highlights, Shadows, Whites, Blacks, Vibrance, Saturation, Color Mixer (HSL), Color Grading (and the old Split Toning), point curves (RGB, Red, Green, Blue), Grain, post-crop Vignette, Noise Reduction, relative White Balance (JPEG presets), Monochrome (as Saturation −100)
+  - [x] Approximate: the parametric curve (4 points, under the point curve); profiles (Adobe Color → Color, Adobe Neutral → Neutral, Adobe Standard and Camera … → the DCP of that name); linear and radial gradient masks with their local Exposure, Contrast, Highlights, Shadows, Whites, Blacks, Saturation, Temperature, Tint (the local units and the radial inside / outside flag are read from sample files, not from a spec: check them with a real preset)
+  - [x] Left out and listed after the import with the number of presets that used them: Texture, Clarity, Dehaze, Sharpening, Calibration, lens corrections, Transform, kelvin white balance, B&W mix, creative profiles, brush / AI / range masks, crop. Lightroom's RAW default Color noise 25 is not taken as a preset setting
+  - [x] Not imported, with the reason: profiles (`PresetType="Look"`: Adobe's encoded look tables are not read), files with no Camera Raw settings; an import never replaces a preset (a taken name in the same group gets a number)
+  - [x] Tested with sample `.xmp` (attributes, Alt / Seq values, Look, curves, gradient and radial masks) and `.lrtemplate` files, a folder pack, a profile and a broken file; the imported masks render in the editor
+  - Not tested yet: real commercial preset packs, and presets saved by Lightroom 11+ with the new mask format (`MaskGroupBasedCorrections`)
+  - [x] **Preset groups, favorites and search**: an imported pack keeps its group (the file's group, else its folder's name); the panel lists **Favorites**, then each group, then **User Presets**; groups open and close (remembered); a search box filters by name or group; ☆ marks a favorite; ✎ renames a preset and changes its group; double-click a group to rename it; the save form has a Group field; the grid's Apply Preset menu has the same groups
+  - [x] Thumbnails are drawn only for presets in open groups, six per frame, so large packs stay fast
 
 ## Map view (like Lightroom Classic's Map module)
 

@@ -142,6 +142,19 @@ export default function Grid({
   )
 }
 
+/** The presets as the editor lists them: Favorites, each group, then the presets without a group */
+function presetMenu(presets: Preset[]): [string, Preset[]][] {
+  const byName = (a: string, b: string): number => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
+  const out: [string, Preset[]][] = []
+  const fav = presets.filter((p) => p.favorite)
+  if (fav.length) out.push(['Favorites', fav])
+  const groups = [...new Set(presets.map((p) => p.group).filter((g): g is string => !!g))].sort(byName)
+  for (const g of groups) out.push([g, presets.filter((p) => p.group === g)])
+  const rest = presets.filter((p) => !p.group)
+  if (rest.length) out.push(['User Presets', rest])
+  return out
+}
+
 /** Shown while photos are selected: apply a preset to all of them at once */
 function SelectionBar({
   count,
@@ -172,10 +185,14 @@ function SelectionBar({
         <option value="" disabled>
           {presets.length ? 'Apply Preset…' : 'No presets yet'}
         </option>
-        {presets.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.name}
-          </option>
+        {presetMenu(presets).map(([title, list]) => (
+          <optgroup key={title} label={title}>
+            {list.map((p) => (
+              <option key={`${title}/${p.id}`} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </optgroup>
         ))}
       </select>
       <label className="selection-amount" title="Amount: how strongly the preset is applied (double-click: 100)" onDoubleClick={() => setAmount(100)}>
