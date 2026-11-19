@@ -219,6 +219,10 @@ export interface DarkroomApi {
   openTracks(): Promise<{ files: TrackFile[]; skipped: string[] } | null>
   /** Places that match a search text (OpenStreetMap Nominatim or the search URL set), best first */
   searchPlaces(query: string): Promise<Place[]>
+  /** Places last set from the Viewer's Location field, newest first */
+  recentPlaces(): Promise<Place[]>
+  /** Puts a place at the top of the recent list; returns the new list */
+  addRecentPlace(place: Place): Promise<Place[]>
   /** The map tile server and place search service in use */
   getMapServices(): Promise<MapServicesInfo>
   /** Saves new map services (null = OpenStreetMap). Rejects when a URL is not https or not valid. */

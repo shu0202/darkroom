@@ -5,7 +5,15 @@ import 'leaflet/dist/leaflet.css'
 import 'leaflet.markercluster/dist/MarkerCluster.css'
 import type { GeoLocation } from '../../../shared/edits'
 import { MAX_RADIUS_M, MIN_RADIUS_M, metres } from '../../../shared/geo'
-import type { FolderListing, GeoPhoto, MapServicesInfo, MediaEntry, Place as SearchPlace, SavedLocation } from '../../../shared/types'
+import type {
+  FolderListing,
+  GeoPhoto,
+  LocationChange,
+  MapServicesInfo,
+  MediaEntry,
+  Place as SearchPlace,
+  SavedLocation
+} from '../../../shared/types'
 import { MIME, readFileDrag, startFileDrag } from '../lib/drag'
 import { thumbUrl } from '../lib/format'
 import { guessOffset, matchPhotos, parseGpx, type Track } from '../lib/gpx'
@@ -61,6 +69,8 @@ interface Props {
   onNotice(text: string, undo: () => void): void
   /** A photo to show when the photos are read (a new object each time it is asked) */
   focus?: { path: string } | null
+  /** A location changed outside the map (in the viewer); a new object each time */
+  changed?: LocationChange | null
 }
 
 function readSubfolders(): boolean {
@@ -110,7 +120,7 @@ function clusterIcon(cluster: L.MarkerCluster): L.DivIcon {
  * The Map view: the photos of the open folder as pins on an OpenStreetMap map, grouped into
  * clusters, and a filmstrip of the photos in the visible area (or all, or those without a location).
  */
-export default function MapView({ listing, size, onCount, onOpenFile, onNotice, focus }: Props): React.JSX.Element {
+export default function MapView({ listing, size, onCount, onOpenFile, onNotice, focus, changed }: Props): React.JSX.Element {
   const [subfolders, setSubfolders] = useState(readSubfolders)
   const [photos, setPhotos] = useState<GeoPhoto[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -267,6 +277,26 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice, 
     onCountRef.current(photos ? { located: located.length, total: photos.length } : null)
   }, [photos, located])
 
+  /** Shows new sidecar locations on the pins (undefined = back to the EXIF GPS, null = hidden) */
+  const showPlaces = (byPath: Map<string, Place>): void =>
+    setPhotos(
+      (list) =>
+        list?.map((p) => {
+          if (!byPath.has(p.file.path)) return p
+          const place = byPath.get(p.file.path)
+          const file: MediaEntry = { ...p.file }
+          if (place === undefined) delete file.location
+          else file.location = place
+          const shown = place === undefined ? p.exif : (place ?? undefined)
+          return { ...p, file, lat: shown?.lat, lon: shown?.lon }
+        }) ?? null
+    )
+
+  // A location set in the viewer (open on top of the map) shows on the map at once
+  useEffect(() => {
+    if (changed) showPlaces(new Map([[changed.path, changed.location]]))
+  }, [changed])
+
   /**
    * Saves location changes in the sidecars and shows them at once. With `label`, the app shows a
    * notice whose Undo puts back what each photo had before.
@@ -280,19 +310,7 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice, 
       setError(err instanceof Error ? err.message : String(err))
       return
     }
-    const byPath = new Map(changes.map((c) => [c.photo.file.path, c.place]))
-    setPhotos(
-      (list) =>
-        list?.map((p) => {
-          if (!byPath.has(p.file.path)) return p
-          const place = byPath.get(p.file.path)
-          const file: MediaEntry = { ...p.file }
-          if (place === undefined) delete file.location
-          else file.location = place
-          const shown = place === undefined ? p.exif : (place ?? undefined)
-          return { ...p, file, lat: shown?.lat, lon: shown?.lon }
-        }) ?? null
-    )
+    showPlaces(new Map(changes.map((c) => [c.photo.file.path, c.place])))
     setPopup(null)
     setMenu(null)
     if (label) onNotice(label, () => void relocateRef.current(before))

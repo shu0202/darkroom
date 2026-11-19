@@ -41,6 +41,12 @@ ones without one) and drag them onto the map. Drag a pin to move it; right-click
 location. Locations are saved in the photo's `.edit.json` sidecar and override the EXIF GPS; the
 photo file never changes.
 
+In the photo viewer, the **Location** section of the info panel has an **Add a location** field
+(click **Change** when the photo has a location). Your Saved Locations and the last 8 places you set
+show when you click the field, and filter as you type. Press **Enter** to search OpenStreetMap
+(Nominatim, or the search service set in Map Services…); only then is the text sent. Use ↑/↓ and
+Enter, or click, to set the place. Recent places are kept in `settings.json` (`recentPlaces`).
+
 **Tracklog** (the route button at the right of the map) takes a `.gpx` file from a phone app, watch or
 GPS logger and gives photos the place where the track was at their capture time. Set **Camera clock**
 to the time zone the camera's clock was set to (the app guesses it first), check the orange rings on

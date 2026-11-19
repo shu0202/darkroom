@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { app } from 'electron'
+import type { Place } from '../shared/types'
 
 export interface Settings {
   lastRoot?: string
@@ -11,6 +12,8 @@ export interface Settings {
   tileUrl?: string
   /** Nominatim-compatible /search endpoint; missing = OpenStreetMap Nominatim */
   searchUrl?: string
+  /** Places last set from the Viewer's Location field, newest first (see recentPlaces.ts) */
+  recentPlaces?: Place[]
 }
 
 const file = (): string => path.join(app.getPath('userData'), 'settings.json')

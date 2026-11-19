@@ -9,6 +9,7 @@ import { allowExportFolder, exportPhoto, wasExported } from './export'
 import { getCentrePatch, getFullSource, getMeta, getPreview, getProxy, getThumb } from './images'
 import { locatePhotos, photoGeo, readTracks, setLocations } from './geo'
 import { searchPlaces } from './places'
+import { addRecentPlace, recentPlaces } from './recentPlaces'
 import { deleteLocation, listLocations, saveLocation } from './locations'
 import { mapServicesInfo, setMapServices } from './mapServices'
 import { allLabels, setLabels } from './labels'
@@ -256,6 +257,8 @@ function registerIpc(): void {
   ipcMain.handle('geo:locate', (_e, dir: unknown, subfolders: unknown) => locatePhotos(dir, subfolders))
   ipcMain.handle('geo:set', (_e, changes: unknown) => setLocations(changes))
   ipcMain.handle('geo:search', (_e, query: unknown) => searchPlaces(query))
+  ipcMain.handle('geo:recent', () => recentPlaces())
+  ipcMain.handle('geo:addRecent', (_e, place: unknown) => addRecentPlace(place))
   ipcMain.handle('geo:photo', (_e, file: unknown) => photoGeo(file))
   ipcMain.handle('locations:list', () => listLocations())
   ipcMain.handle('locations:save', (_e, location: unknown) => saveLocation(location))

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { GeoLocation } from '../../../shared/edits'
 import type { MediaEntry, PhotoMeta } from '../../../shared/types'
 import { formatBytes, formatShutter, previewUrl, thumbUrl } from '../lib/format'
 import { usePanZoom } from '../lib/zoom'
@@ -13,9 +14,11 @@ interface Props {
   onEdit(): void
   /** Switches to the Map view at this photo */
   onShowOnMap?(file: MediaEntry): void
+  /** A photo's location was changed in the info panel */
+  onLocationChange?(path: string, location: GeoLocation | null | undefined): void
 }
 
-export default function Viewer({ files, index, onIndex, onClose, onEdit, onShowOnMap }: Props): React.JSX.Element {
+export default function Viewer({ files, index, onIndex, onClose, onEdit, onShowOnMap, onLocationChange }: Props): React.JSX.Element {
   const file = files[index]
   const [loaded, setLoaded] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -45,6 +48,8 @@ export default function Viewer({ files, index, onIndex, onClose, onEdit, onShowO
     const onKey = (e: KeyboardEvent): void => {
       // The export dialog handles its own keys
       if (exporting) return
+      // Typing in a field (the Location search) is not a shortcut
+      if ((e.target as HTMLElement | null)?.closest?.('input, textarea, [contenteditable]')) return
       if ((e.key === 'e' || e.key === 'E') && (e.metaKey || e.ctrlKey)) {
         e.preventDefault()
         setExporting(true)
@@ -157,7 +162,7 @@ export default function Viewer({ files, index, onIndex, onClose, onEdit, onShowO
               </div>
             ))}
         </dl>
-        <PhotoLocation file={file} onShowOnMap={onShowOnMap} />
+        <PhotoLocation file={file} onShowOnMap={onShowOnMap} onLocationChange={onLocationChange} />
         <div className="nav">
           <button disabled={index === 0} onClick={() => onIndex(index - 1)}>
             ← Previous

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { defaultParams } from '../../shared/edits'
 import type { Preset } from '../../shared/presets'
-import type { FolderEntry, FolderListing, MediaEntry, MoveResult } from '../../shared/types'
+import type { FolderEntry, FolderListing, LocationChange, MediaEntry, MoveResult } from '../../shared/types'
 import Grid from './components/Grid'
 import { LabelChips, LabelPopover } from './components/Labels'
 import Editor from './components/Editor'
@@ -55,6 +55,8 @@ export default function App(): React.JSX.Element {
   const [mapCount, setMapCount] = useState<{ located: number; total: number } | null>(null)
   // A photo the Map view should show when it opens (Show on Map in the viewer)
   const [mapFocus, setMapFocus] = useState<{ path: string } | null>(null)
+  // The last location changed in the viewer; the Map view under it shows it at once
+  const [locationChange, setLocationChange] = useState<LocationChange | null>(null)
   const [editing, setEditing] = useState(false)
   const [thumbSize, setThumbSize] = useState(DEFAULT_THUMB)
   const [error, setError] = useState<string | null>(null)
@@ -299,6 +301,7 @@ export default function App(): React.JSX.Element {
           size={thumbSize}
           onCount={setMapCount}
           focus={mapFocus}
+          changed={locationChange}
           onNotice={(text, undo) =>
             setNotice({
               text,
@@ -371,6 +374,7 @@ export default function App(): React.JSX.Element {
             setMapFocus({ path: f.path })
           }}
           onEdit={openEditor}
+          onLocationChange={(path, location) => setLocationChange({ path, location })}
         />
       ))}
     </div>
