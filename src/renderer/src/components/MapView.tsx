@@ -81,6 +81,10 @@ function readSubfolders(): boolean {
   }
 }
 
+// The filmstrip preview: its width, and the wait before the first one opens
+const PEEK_W = 320
+const PEEK_DELAY_MS = 300
+
 const dateFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
 const timeFmt = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' })
 
@@ -108,11 +112,24 @@ function photoIcon(p: Located): L.DivIcon {
   return L.divIcon({ html: img, className: 'map-photo', iconSize: [36, 36] })
 }
 
+/** A cluster shows its first photo in the dot, with the number of photos as a badge */
 function clusterIcon(cluster: L.MarkerCluster): L.DivIcon {
   const n = cluster.getChildCount()
-  const size = n < 10 ? 34 : n < 100 ? 40 : 48
+  const size = n < 10 ? 40 : n < 100 ? 44 : 48
+  const first = (cluster.getAllChildMarkers()[0]?.options as { photo?: Located } | undefined)?.photo
   const el = document.createElement('span')
-  el.textContent = String(n)
+  el.className = 'map-cluster-inner'
+  if (first) {
+    const img = document.createElement('img')
+    img.src = thumbUrl(first.file)
+    img.alt = ''
+    img.draggable = false
+    el.append(img)
+  }
+  const count = document.createElement('span')
+  count.className = 'map-cluster-count'
+  count.textContent = String(n)
+  el.append(count)
   return L.divIcon({ html: el, className: 'map-cluster', iconSize: [size, size] })
 }
 
@@ -151,6 +168,10 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice, 
   const [activeLoc, setActiveLoc] = useState<string | null>(null)
 
   const box = useRef<HTMLDivElement>(null)
+  const viewRef = useRef<HTMLDivElement>(null)
+  // The bigger preview over the filmstrip while the pointer is on a thumbnail
+  const [peek, setPeek] = useState<{ photo: GeoPhoto; x: number; bottom: number } | null>(null)
+  const peekTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const mapRef = useRef<L.Map | null>(null)
   const layerRef = useRef<L.MarkerClusterGroup | null>(null)
   const onCountRef = useRef(onCount)
@@ -422,6 +443,28 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice, 
   }
 
   // Dragging a selected photo takes the whole selection with it
+  /** Shows the bigger preview above a filmstrip thumbnail; at once when one is open already */
+  const showPeek = (thumb: HTMLElement, photo: GeoPhoto): void => {
+    clearTimeout(peekTimer.current)
+    const place = (): void => {
+      const view = viewRef.current?.getBoundingClientRect()
+      if (!view || !thumb.isConnected) return
+      const r = thumb.getBoundingClientRect()
+      const half = PEEK_W / 2 + 8
+      const x = Math.min(Math.max(r.left + r.width / 2 - view.left, half), view.width - half)
+      setPeek({ photo, x, bottom: view.bottom - r.top + 10 })
+    }
+    if (peek) place()
+    else peekTimer.current = setTimeout(place, PEEK_DELAY_MS)
+  }
+  const hidePeek = (): void => {
+    clearTimeout(peekTimer.current)
+    setPeek(null)
+  }
+  // A thumbnail can go away under the pointer (other tab, location set)
+  useEffect(hidePeek, [tab, photos])
+  useEffect(() => () => clearTimeout(peekTimer.current), [])
+
   const dragThumb = (e: React.DragEvent, p: GeoPhoto): void => {
     const paths = selected.has(p.file.path)
       ? strip.filter((x) => selected.has(x.file.path)).map((x) => x.file.path)
@@ -730,7 +773,7 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice, 
   const thumbH = Math.round(56 + ((size - MIN_THUMB) / (MAX_THUMB - MIN_THUMB)) * 84)
 
   return (
-    <div className="map-view">
+    <div className="map-view" ref={viewRef}>
       <section
         className={dropping ? 'map-area dropping' : 'map-area'}
         aria-label="Map"
@@ -956,16 +999,24 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice, 
             <span className="muted small">Drag photos onto the map to set their location · double-click to open</span>
           )}
         </div>
-        <div className="filmstrip-row" style={{ '--strip-h': `${thumbH}px` } as React.CSSProperties}>
+        <div className="filmstrip-row" style={{ '--strip-h': `${thumbH}px` } as React.CSSProperties} onScroll={hidePeek}>
           {strip.map((p) => (
             <button
               key={p.file.path}
               className={selected.has(p.file.path) ? 'strip-thumb active' : 'strip-thumb'}
-              title={`${p.file.name}${isLocated(p) ? '' : '\nNo location'}`}
+              aria-label={`${p.file.name}${isLocated(p) ? '' : ', no location'}`}
+              // The bigger preview shows the name; no small tooltip as well
+              data-no-tip
               aria-pressed={selected.has(p.file.path)}
               draggable
               onClick={(e) => clickThumb(e, p)}
-              onDragStart={(e) => dragThumb(e, p)}
+              onPointerEnter={(e) => showPeek(e.currentTarget, p)}
+              onPointerLeave={hidePeek}
+              onPointerDown={hidePeek}
+              onDragStart={(e) => {
+                hidePeek()
+                dragThumb(e, p)
+              }}
               onDoubleClick={() => open(strip, p)}
             >
               <img src={thumbUrl(p.file)} alt="" loading="lazy" draggable={false} />
@@ -979,6 +1030,23 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice, 
           )}
         </div>
       </section>
+      {peek && (
+        <div className="strip-peek" style={{ left: peek.x, bottom: peek.bottom, width: PEEK_W }} aria-hidden="true">
+          <img src={thumbUrl(peek.photo.file)} alt="" draggable={false} />
+          <span className="strip-peek-name">{peek.photo.file.name}</span>
+          {(peek.photo.takenAt || !isLocated(peek.photo)) && (
+            <span className="strip-peek-meta">
+              {[
+                peek.photo.takenAt &&
+                  `${dateFmt.format(new Date(peek.photo.takenAt))} · ${timeFmt.format(new Date(peek.photo.takenAt))}`,
+                !isLocated(peek.photo) && 'No location'
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </span>
+          )}
+        </div>
+      )}
     </div>
   )
 }

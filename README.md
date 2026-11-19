@@ -38,7 +38,7 @@ is needed. Viewing the map sends the map areas you look at to the OpenStreetMap 
 
 To set a location, select photos in the filmstrip under the map (the **No location** tab lists the
 ones without one) and drag them onto the map. Drag a pin to move it; right-click a pin to remove the
-location. Locations are saved in the photo's `.edit.json` sidecar and override the EXIF GPS; the
+location. Hover on a photo in the filmstrip to see a bigger preview above it. Locations are saved in the photo's `.edit.json` sidecar and override the EXIF GPS; the
 photo file never changes.
 
 In the photo viewer, the **Location** section of the info panel has an **Add a location** field

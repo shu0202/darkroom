@@ -1788,6 +1788,7 @@ button.chip.more:hover {
 
 /* Map view */
 .map-view {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -1923,14 +1924,41 @@ button.chip.more:hover {
   display: block;
 }
 .leaflet-marker-icon.map-cluster {
-  display: grid;
-  place-items: center;
   border-radius: 50%;
+  border: 2px solid #fff;
   background: #2b6fd1;
-  border: 2px solid rgba(255, 255, 255, 0.85);
+  /* A second ring shows that the dot holds more than one photo */
+  box-shadow: 0 0 0 3px rgba(43, 111, 209, 0.9), 0 2px 8px rgba(0, 0, 0, 0.5);
+}
+.map-cluster-inner {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/* Stronger than Leaflet's `.leaflet-marker-pane img { width: auto }` */
+.leaflet-marker-icon.map-cluster .map-cluster-inner img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
+.map-cluster-count {
+  position: absolute;
+  top: -8px;
+  right: -10px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 10px;
+  background: #2b6fd1;
+  border: 2px solid #fff;
   color: #fff;
+  font-size: 11px;
   font-weight: 700;
-  box-shadow: 0 0 0 5px rgba(79, 156, 255, 0.22);
+  line-height: 16px;
+  text-align: center;
 }
 .map-option {
   position: absolute;
@@ -2117,6 +2145,40 @@ button.chip.more:hover {
   height: var(--strip-h);
   overflow-x: auto;
   overflow-y: hidden;
+}
+.strip-peek {
+  position: absolute;
+  z-index: 1000;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 4px 6px;
+  background: var(--panel);
+  border: 1px solid #3a3a3a;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}
+.strip-peek img {
+  display: block;
+  width: 100%;
+  max-height: 260px;
+  object-fit: contain;
+  border-radius: 5px;
+  background: var(--tile);
+}
+.strip-peek-name {
+  padding: 2px 4px 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.strip-peek-meta {
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: 11px;
 }
 .strip-thumb {
   position: relative;
