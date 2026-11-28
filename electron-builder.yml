@@ -15,7 +15,12 @@ asarUnpack:
 mac:
   target: dmg
   category: public.app-category.photography
-  identity: null
+  # "-" = ad-hoc signature. With no signature (null), the bundle keeps a broken
+  # linker signature and macOS reports a downloaded copy as "damaged".
+  identity: '-'
+  # Hardened runtime is only needed for notarization. With an ad-hoc signature it
+  # blocks the native addons (sharp, LibRaw) from loading.
+  hardenedRuntime: false
 win:
   target: nsis
 nsis:
