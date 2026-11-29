@@ -16,6 +16,8 @@ import type {
 } from '../../../shared/types'
 import { MIME, readFileDrag, startFileDrag } from '../lib/drag'
 import { thumbUrl } from '../lib/format'
+import { addStyleLayers, readMapStyle, saveMapStyle } from '../lib/mapStyle'
+import { MAP_STYLES } from '../../../shared/mapStyles'
 import { guessOffset, matchPhotos, parseGpx, type Track } from '../lib/gpx'
 import MapServicesDialog from './MapServicesDialog'
 import SavedLocationsPanel, { formatRadius } from './SavedLocationsPanel'
@@ -153,6 +155,9 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice, 
   const [creditOpen, setCreditOpen] = useState(true)
   const [services, setServices] = useState<MapServicesInfo | null>(null)
   const [servicesOpen, setServicesOpen] = useState(false)
+  const [style, setStyle] = useState(readMapStyle)
+  const [styleOpen, setStyleOpen] = useState(false)
+  const styleMenu = useRef<HTMLDivElement>(null)
   // GPX tracklogs: kept while the Map view is open (also across folders), not saved
   const [trackOpen, setTrackOpen] = useState(false)
   const [tracks, setTracks] = useState<Track[]>([])
@@ -275,14 +280,33 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice, 
     }
   }, [])
 
-  // The tile layer of the tile server in use; a new server (Map Services…) swaps the tile:// host
+  // The tile layers of the map style; a new style, or a new server in Map Services…, swaps them
   const tileKey = services?.tileKey
   useEffect(() => {
     const map = mapRef.current
     if (!map || !tileKey) return
-    const tiles = L.tileLayer(`tile://${tileKey}/{z}/{x}/{y}.png`, { maxZoom: 19, className: 'map-tiles' }).addTo(map)
-    return () => void tiles.remove()
-  }, [tileKey])
+    return addStyleLayers(map, style, tileKey)
+  }, [tileKey, style])
+
+  // The style menu closes on a click outside it or on Esc
+  useEffect(() => {
+    if (!styleOpen) return
+    const onDown = (e: PointerEvent): void => {
+      if (!styleMenu.current?.contains(e.target as Node)) setStyleOpen(false)
+    }
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setStyleOpen(false)
+      }
+    }
+    window.addEventListener('pointerdown', onDown)
+    window.addEventListener('keydown', onKey, true)
+    return () => {
+      window.removeEventListener('pointerdown', onDown)
+      window.removeEventListener('keydown', onKey, true)
+    }
+  }, [styleOpen])
 
   useEffect(() => {
     let live = true
@@ -841,6 +865,43 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice, 
               <circle cx="14" cy="3" r="1.5" />
             </svg>
           </button>
+          <div className="map-style" ref={styleMenu}>
+            <button
+              className={styleOpen ? 'icon map-style-button active' : 'icon map-style-button'}
+              aria-label="Map style"
+              aria-haspopup="menu"
+              aria-expanded={styleOpen}
+              title={`Map style: ${style.name}`}
+              onClick={() => setStyleOpen((o) => !o)}
+            >
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" aria-hidden="true">
+                <path d="M8 2 L14.5 5.5 L8 9 L1.5 5.5 Z" />
+                <path d="M3 8.3 L1.5 9.1 L8 12.6 L14.5 9.1 L13 8.3" />
+              </svg>
+            </button>
+            {styleOpen && (
+              <div className="map-style-menu" role="menu" aria-label="Map style">
+                {MAP_STYLES.map((s) => (
+                  <button
+                    key={s.id}
+                    role="menuitemradio"
+                    aria-checked={s.id === style.id}
+                    className={s.id === style.id ? 'active' : undefined}
+                    onClick={() => {
+                      setStyle(s)
+                      saveMapStyle(s.id)
+                      setStyleOpen(false)
+                    }}
+                  >
+                    <span className="map-style-check" aria-hidden="true">
+                      {s.id === style.id ? '✓' : ''}
+                    </span>
+                    {s.name}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           <button
             className="icon map-settings"
             aria-label="Map Services…"
@@ -917,17 +978,20 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice, 
           />
         )}
 
-        {/* OpenStreetMap's licence asks for this credit; it may fold away once the map is in use */}
+        {/* The services' terms ask for this credit; it may fold away once the map is in use */}
         <div className={creditOpen ? 'map-credit open' : 'map-credit'}>
           <span className="map-credit-box" aria-hidden="true" />
           {/* Always in its place, so it can fade in; inert while folded (no Tab stop) */}
           <span className="map-credit-text" inert={!creditOpen} aria-hidden={!creditOpen}>
-            ©{' '}
             {/* Links open in the browser: the window's open handler takes target="_blank" */}
-            <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
-              OpenStreetMap
-            </a>{' '}
-            contributors
+            {style.credits.map((c, i) => (
+              <span key={c.href + c.text}>
+                {i > 0 && ' · '}
+                <a href={c.href} target="_blank" rel="noreferrer">
+                  {c.text}
+                </a>
+              </span>
+            ))}
           </span>
           <button
             className="icon"

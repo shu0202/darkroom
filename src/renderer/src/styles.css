@@ -1814,7 +1814,8 @@ button.chip.more:hover {
   font: inherit;
 }
 /* OpenStreetMap's light tiles, turned dark to match the app */
-.map-tiles {
+/* The Dark map style: the light OpenStreetMap tiles turned dark */
+.map-tiles-invert {
   filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.85) saturate(0.55);
 }
 /*
@@ -2000,7 +2001,8 @@ button.chip.more:hover {
   border-radius: 0;
 }
 .map-controls button.map-fit,
-.map-controls button.map-settings {
+.map-controls button.map-settings,
+.map-controls button.map-style-button {
   background: var(--panel);
   border: 1px solid #3a3a3a;
   border-radius: 8px;
@@ -2236,6 +2238,48 @@ button.chip.more:hover {
 }
 .leaflet-marker-icon.map-photo.leaflet-drag-target {
   cursor: grabbing;
+}
+.map-style {
+  position: relative;
+}
+.map-controls button.map-style-button.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.map-style-menu {
+  position: absolute;
+  z-index: 1000;
+  top: 0;
+  right: calc(100% + 8px);
+  min-width: 170px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid #3a3a3a;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+.map-style-menu button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+  background: none;
+  border: none;
+  padding: 6px 10px 6px 6px;
+  white-space: nowrap;
+}
+.map-style-menu button:hover {
+  background: #2a2a2a;
+}
+.map-style-menu button.active {
+  font-weight: 600;
+}
+.map-style-check {
+  width: 14px;
+  color: var(--accent);
+  text-align: center;
 }
 .map-menu {
   position: absolute;

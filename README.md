@@ -60,6 +60,14 @@ is checked in the export dialog; it is off every time the app starts.
 The search bar at the top of the map (⌘F) finds places with OpenStreetMap's Nominatim service: press
 Enter to search. The search text is sent to Nominatim.
 
+### Map styles
+
+The layers button under the map's zoom buttons picks the map style: **Dark** (OpenStreetMap with
+its colours inverted, the default), **Satellite** (Esri World Imagery) or **Light** (OpenStreetMap).
+The choice is kept on this computer and the Viewer's small map uses it too. No API key is needed.
+The map credit changes with the style, as the services' terms ask. Dark and Light use the tile
+server set in Map Services….
+
 ### Map services
 
 The gear button under the map's zoom buttons opens **Map Services…**. There you can set another tile

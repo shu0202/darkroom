@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import type { GeoLocation } from '../../../shared/edits'
+import { addStyleLayers, readMapStyle } from '../lib/mapStyle'
 import type { MediaEntry, PhotoGeo, Place, SavedLocation } from '../../../shared/types'
 
 const MAP_ZOOM = 14
@@ -28,11 +29,13 @@ function MiniMap({ at }: { at: GeoLocation }): React.JSX.Element {
     })
     mapRef.current = map
     let live = true
+    let removeTiles = (): void => undefined
     void window.api.getMapServices().then((s) => {
-      if (live) L.tileLayer(`tile://${s.tileKey}/{z}/{x}/{y}.png`, { maxZoom: 19, className: 'map-tiles' }).addTo(map)
+      if (live) removeTiles = addStyleLayers(map, readMapStyle(), s.tileKey)
     })
     return () => {
       live = false
+      removeTiles()
       map.remove()
       mapRef.current = null
     }
@@ -312,7 +315,7 @@ export default function PhotoLocation({ file, onShowOnMap, onLocationChange }: P
       {at ? (
         <>
           <MiniMap at={at} />
-          <span className="photo-loc-credit">© OpenStreetMap contributors</span>
+          <span className="photo-loc-credit">{readMapStyle().credits.map((c) => c.text).join(' · ')}</span>
           <span className="photo-loc-coords">{coords(at)}</span>
           {changing && <LocationSearch autoFocus onPick={pickPlace} onCancel={() => setChanging(false)} />}
           <div className="photo-loc-actions">

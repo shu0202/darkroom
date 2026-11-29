@@ -1,10 +1,12 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { app, net, protocol } from 'electron'
+import { FIXED_TILE_URLS } from '../shared/mapStyles'
 import { fillTileUrl, getMapServices, tileKey } from './mapServices'
 
 // Map tiles for the Map view: tile://<server>/<z>/<x>/<y>.png, where <server> is the tile key of
-// the tile server in use ('osm' for OpenStreetMap, see mapServices.ts).
+// the Map Services tile server ('osm' for OpenStreetMap, see mapServices.ts) or one of the fixed
+// servers of the map styles (shared/mapStyles.ts).
 //
 // The main process fetches the tiles, not the page, so the page's Content-Security-Policy stays
 // closed to the network. The OpenStreetMap tile policy asks for a User-Agent that names the app,
@@ -164,10 +166,12 @@ export function registerTileProtocol(): void {
   protocol.handle('tile', async (req) => {
     const url = new URL(req.url)
     const m = /^\/(\d{1,2})\/(\d{1,7})\/(\d{1,7})\.png$/.exec(url.pathname)
-    const { tileUrl } = await getMapServices()
-    const key = tileKey(tileUrl)
-    // A tile:// host of an older tile server (a page from before a change) gets nothing
-    if (url.hostname !== key || !m) return new Response('Not found', { status: 404 })
+    const services = await getMapServices()
+    // The Map Services server, or a fixed server of a map style; a tile:// host of an older
+    // Map Services server (a page from before a change) gets nothing
+    const key = url.hostname
+    const tileUrl = key === tileKey(services.tileUrl) ? services.tileUrl : Object.hasOwn(FIXED_TILE_URLS, key) ? FIXED_TILE_URLS[key] : null
+    if (!tileUrl || !m) return new Response('Not found', { status: 404 })
     const [z, x, y] = [Number(m[1]), Number(m[2]), Number(m[3])]
     const n = 2 ** z
     if (z > MAX_ZOOM || x >= n || y >= n) return new Response('Not found', { status: 404 })

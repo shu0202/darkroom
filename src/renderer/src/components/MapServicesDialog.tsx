@@ -57,7 +57,7 @@ export default function MapServicesDialog({ services, onSaved, onClose }: Props)
         <h2>Map Services</h2>
         <fieldset>
           <label className="map-services-field">
-            <span>Map tiles</span>
+            <span>Map tiles (the Dark and Light map styles)</span>
             <input
               type="text"
               spellCheck={false}
