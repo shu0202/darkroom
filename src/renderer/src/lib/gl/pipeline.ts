@@ -6,7 +6,7 @@ import type { Cube } from '../../../../shared/cube'
 import type { CameraProfileData } from '../../../../shared/dcp'
 import { dcpName } from '../../../../shared/edits'
 import { isConverting, negativeSetup, profileTable, PROFILE_TABLE as NEG_TABLE, type ScanImage } from '../../../../shared/negative'
-import { apply, rawColorMatrix, type RawColor } from '../../../../shared/rawColor'
+import { apply, mul, rawColorMatrix, type Mat3, type RawColor } from '../../../../shared/rawColor'
 import { dcpSetup, hueSatTexture, matchExposure, PROPHOTO_TO_SRGB } from './dcpColor'
 import { brushCanvas, brushKey, brushSize } from './brush'
 import { maskActive, MAX_COMPONENTS, type Mask } from '../../../../shared/masks'
@@ -1049,6 +1049,8 @@ export class EditPipeline {
   private histogramTarget: (Target & { width: number; height: number }) | null = null
   private outputTarget: (Target & { width: number; height: number }) | null = null
   private sampled: [number, number, number] | null = null
+  /** pixelsBefore(): the pass to stop at, and the small image read there */
+  private capture: { pass: string; edge: number; image: ScanImage | null } | null = null
   private width = 0
   private height = 0
   /** RAW sources: base exposure in EV (0 for images), and the camera's color data */
@@ -1248,9 +1250,41 @@ export class EditPipeline {
    * Cached until the source changes.
    */
   analysisImage(edge = 512): ScanImage | null {
-    const { gl } = this
     if (!this.source) return null
     if (this.analysis?.edge === edge) return this.analysis.image
+    const image = this.downsample(this.source, edge)
+    this.analysis = { edge, image }
+    return image
+  }
+
+  /**
+   * The photo as it enters `pass` with these edits (linear light), at most `edge` pixels on the long
+   * side, top row first. For the Auto buttons. The canvas is not drawn: the render stops at that pass.
+   */
+  pixelsBefore(params: EditParams, pass: string, edge = 256): ScanImage | null {
+    if (!this.source) return null
+    this.capture = { pass, edge, image: null }
+    this.run(params, {}, null, this.width, this.height)
+    const image = this.capture.image
+    this.capture = null
+    return image
+  }
+
+  /**
+   * The develop pass's white balance (and camera) matrix, from its input to linear sRGB, for
+   * these edits. DCP profiles: to ProPhoto and back, without the hue / saturation maps.
+   */
+  whiteMatrix(params: EditParams): Mat3 {
+    const wb = params.whiteBalance
+    const raw = isConverting(params.negative) ? null : this.rawColor
+    const dcpProfile = raw && this.camera ? dcpOf(params, this.camera) : null
+    if (dcpProfile && raw) return mul(PROPHOTO_TO_SRGB, dcpSetup(dcpProfile.data, raw, wb.temperature, wb.tint).toProPhoto)
+    return raw ? rawColorMatrix(raw, wb.temperature, wb.tint) : whiteBalanceMatrix(wb.temperature, wb.tint)
+  }
+
+  /** A texture of the source's size, box-filtered down to at most `edge` pixels on the long side, read back */
+  private downsample(input: WebGLTexture, edge: number): ScanImage {
+    const { gl } = this
     const k = Math.min(1, edge / Math.max(this.width, this.height))
     const w = Math.max(1, Math.round(this.width * k))
     const h = Math.max(1, Math.round(this.height * k))
@@ -1265,7 +1299,7 @@ export class EditPipeline {
     gl.bindVertexArray(this.vao)
     gl.useProgram(program)
     gl.activeTexture(gl.TEXTURE0)
-    gl.bindTexture(gl.TEXTURE_2D, this.source)
+    gl.bindTexture(gl.TEXTURE_2D, input)
     gl.uniform1i(gl.getUniformLocation(program, 'uInput'), 0)
     gl.uniform2f(gl.getUniformLocation(program, 'uFootprint'), 1 / w, 1 / h)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
@@ -1280,9 +1314,7 @@ export class EditPipeline {
     for (let y = 0; y < h; y++)
       for (let x = 0; x < w; x++)
         for (let c = 0; c < 3; c++) data[(y * w + x) * 3 + c] = px[((h - 1 - y) * w + x) * 4 + c] * scale
-    const image = { width: w, height: h, data }
-    this.analysis = { edge, image }
-    return image
+    return { width: w, height: h, data }
   }
 
   /**
@@ -1325,7 +1357,14 @@ export class EditPipeline {
     gl.bindVertexArray(this.vao)
 
     let input = this.source!
+    let stopped = false
     this.programs.forEach((p, i) => {
+      if (stopped) return
+      if (this.capture?.pass === p.def.name) {
+        this.capture.image = this.downsample(input, this.capture.edge)
+        stopped = true
+        return
+      }
       if (opts.sampleBefore?.pass === p.def.name && i > 0) {
         this.sampled = this.readAround(this.targets[(i - 1) % 2].fbo, opts.sampleBefore.u, opts.sampleBefore.v)
       }

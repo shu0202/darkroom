@@ -21,6 +21,7 @@ const FLOAT_WIDTH = 260
 export function Section({
   title,
   onReset,
+  actions,
   detach,
   hidden,
   onDock,
@@ -28,6 +29,8 @@ export function Section({
 }: {
   title: string
   onReset?: () => void
+  /** More buttons in the head, before Reset (for example Auto) */
+  actions?: React.ReactNode
   /** Lets the section be dragged out of the panel and moved around the editor */
   detach?: Detach
   /** Not shown in the panel; a floating section still shows */
@@ -131,6 +134,7 @@ export function Section({
             {title}
           </button>
         </h3>
+        {actions}
         {/* Always rendered so the head keeps its height; hidden when the group is default */}
         <button
           className={onReset ? 'link small no-drag' : 'link small no-drag concealed'}

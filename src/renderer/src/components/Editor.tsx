@@ -22,6 +22,7 @@ import type { Mask, MaskComponent } from '../../../shared/masks'
 import { fitAspect, flipGeometry, frameSize, outputToSource, rotateGeometry } from '../lib/gl/geometry'
 import { autoDenoise, EditPipeline, type Histogram, type RangePreview } from '../lib/gl/pipeline'
 import { mixWeights } from '../lib/mixer'
+import { autoLight, autoVibrance, autoWhiteBalance, frameSamples, neutralize, type WhiteBalance } from '../lib/autoAdjust'
 import { setHistoryHandler } from '../lib/history'
 import { useEdits, type SaveStatus } from '../lib/useEdits'
 import { applyPresetAmount, errorText, usePresets } from '../lib/presets'
@@ -153,6 +154,9 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
   const [altDown, setAltDown] = useState(false)
   const [sliderDrag, setSliderDrag] = useState<'mixer' | 'point' | null>(null)
   const [pointIndex, setPointIndex] = useState(0)
+  // White Balance eyedropper, and the last Auto white balance (so the dropdown can show "Auto")
+  const [wbPicking, setWbPicking] = useState(false)
+  const autoWb = useRef<(WhiteBalance & { path: string }) | null>(null)
   const [tool, setTool] = useState<Tool>('edit')
   // Masks tool: the selected mask and component, what a drag on the photo draws, the overlay and the brush
   const [maskSel, setMaskSel] = useState<string | null>(null)
@@ -480,12 +484,21 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
           return
         }
       }
-      if ((picking || targeting || basePicking) && e.key === 'Escape') {
+      if ((picking || targeting || basePicking || wbPicking) && e.key === 'Escape') {
         e.stopPropagation()
         setPicking(false)
         setTargeting(false)
         setBasePicking(false)
+        setWbPicking(false)
         setLoupe(null)
+        return
+      }
+      // ⌘U Auto Light, ⌘⇧U Auto white balance (as in Lightroom Classic)
+      if (e.code === 'KeyU' && (e.metaKey || e.ctrlKey) && !e.altKey && !isTyping(document.activeElement)) {
+        e.preventDefault()
+        e.stopPropagation()
+        if (e.shiftKey) autoKeys.current.wb()
+        else autoKeys.current.light()
         return
       }
       if ((e.key === 'e' || e.key === 'E') && (e.metaKey || e.ctrlKey)) {
@@ -533,7 +546,7 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
       window.removeEventListener('keydown', onDown, true)
       window.removeEventListener('keyup', onUp, true)
     }
-  }, [close, cropping, toggleCrop, pickTool, exporting, picking, targeting, basePicking, tool, maskCreate])
+  }, [close, cropping, toggleCrop, pickTool, exporting, picking, targeting, basePicking, wbPicking, tool, maskCreate])
 
   const change = <G extends 'whiteBalance' | 'tone' | 'light' | 'color'>(group: G, key: keyof EditParams[G], value: number): void =>
     set({ ...params, [group]: { ...params[group], [key]: value } })
@@ -621,8 +634,11 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
     return ASPECTS.find((x) => x.value && Math.abs(x.value - a) < 0.001)?.label ?? 'Free'
   })()
 
-  /** The photo's color under the pointer, as it enters the color stage (what Point Color and the mixer compare) */
-  const colorAt = (clientX: number, clientY: number): [number, number, number] | null => {
+  /**
+   * The photo's color under the pointer, as it enters `pass`: the color stage by default (what Point
+   * Color and the mixer compare), the develop stage for the White Balance eyedropper
+   */
+  const colorAt = (clientX: number, clientY: number, pass = 'color'): [number, number, number] | null => {
     const canvas = canvasRef.current
     const pipeline = pipelineRef.current
     if (!canvas || !pipeline) return null
@@ -631,7 +647,7 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
     const ty = (clientY - r.top) / r.height
     if (tx < 0 || tx > 1 || ty < 0 || ty > 1) return null
     const [u, v] = outputToSource(srcSize[0], srcSize[1], params.geometry, tx, ty, cropping)
-    return pipeline.sample(params, 'color', u, v, { fullFrame: cropping })
+    return pipeline.sample(params, pass, u, v, { fullFrame: cropping })
   }
 
   /**
@@ -684,6 +700,71 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
     setPointIndex(points.length - 1)
     setPicking(false)
   }
+
+  /** The develop pass's matrix for a white balance, with the rest of the photo's edits */
+  const matrixFor = (wb: WhiteBalance) => pipelineRef.current!.whiteMatrix({ ...params, whiteBalance: wb })
+
+  /** Samples of the cropped frame as it enters `pass`, with these edits */
+  const frameBefore = (p: EditParams, pass: string): Float32Array | null => {
+    const img = pipelineRef.current?.pixelsBefore(p, pass)
+    const s = img ? frameSamples(img, srcSize[0], srcSize[1], p.geometry) : null
+    return s?.length ? s : null
+  }
+
+  /** Auto Light: Exposure, Contrast, Highlights, Shadows, Whites and Blacks from the photo (Brightness stays) */
+  const runAutoLight = (): void => {
+    const s = frameBefore({ ...params, tone: { ...params.tone, exposure: 0 } }, 'tone')
+    if (!s) return
+    const a = autoLight(s)
+    commit({ ...params, tone: { ...params.tone, ...a.tone }, light: a.light }, 'Auto Light')
+  }
+
+  /** Auto white balance; remembered, so the White Balance dropdown shows "Auto" while it is unchanged */
+  const findAutoWb = (): { wb: WhiteBalance; samples: Float32Array } | null => {
+    const samples = frameBefore(params, 'develop')
+    if (!samples || !pipelineRef.current) return null
+    const wb = autoWhiteBalance(samples, { temperature: 0, tint: 0 }, matrixFor)
+    autoWb.current = { ...wb, path: file.path }
+    return { wb, samples }
+  }
+
+  const runAutoWb = (): void => {
+    const found = findAutoWb()
+    if (found) commit({ ...params, whiteBalance: found.wb }, 'White Balance: Auto')
+  }
+
+  /** Auto Color: auto white balance, and a little Vibrance for a dull photo */
+  const runAutoColor = (): void => {
+    const found = findAutoWb()
+    if (!found) return
+    const vibrance = autoVibrance(found.samples, matrixFor(found.wb))
+    commit({ ...params, whiteBalance: found.wb, color: { ...params.color, vibrance } }, 'Auto Color')
+  }
+
+  /** White Balance eyedropper: the clicked color becomes neutral grey */
+  const pickWbAt = (clientX: number, clientY: number): void => {
+    const color = colorAt(clientX, clientY, 'develop')
+    if (!color || !pipelineRef.current) return
+    setWbPicking(false)
+    commit({ ...params, whiteBalance: neutralize(color, matrixFor) }, 'White Balance Selector')
+  }
+
+  const wb = params.whiteBalance
+  const wbMode =
+    wb.temperature === 0 && wb.tint === 0
+      ? 'shot'
+      : autoWb.current?.path === file.path && autoWb.current.temperature === wb.temperature && autoWb.current.tint === wb.tint
+        ? 'auto'
+        : 'custom'
+
+  // Shortcuts call the newest version (the key handler below is not made again on every edit)
+  const autoKeys = useRef({ light: runAutoLight, wb: runAutoWb })
+  autoKeys.current = { light: runAutoLight, wb: runAutoWb }
+
+  // Only one tool works on the photo's colors at a time
+  useEffect(() => {
+    if (picking || targeting || basePicking) setWbPicking(false)
+  }, [picking, targeting, basePicking])
 
   /** The scan under the pointer: a 9 × 9 pixel average of the small scan, and whether that area is even */
   const scanAt = (clientX: number, clientY: number): { color: [number, number, number]; even: boolean } | null => {
@@ -798,15 +879,16 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
 
       <div className="editor-body">
         <div
-          className={['edit-stage', cropping && 'cropping', (picking || basePicking) && 'picking', targeting && 'targeting'].filter(Boolean).join(' ')}
+          className={['edit-stage', cropping && 'cropping', (picking || basePicking || wbPicking) && 'picking', targeting && 'targeting'].filter(Boolean).join(' ')}
           ref={holderRef}
           {...(ready && !cropping ? zoom.handlers : {})}
           onPointerDownCapture={(e) => {
             // With the eyedropper or the targeted adjustment on, the pointer works on colors, not on panning
-            if ((!picking && !targeting && !basePicking) || e.button !== 0) return
+            if ((!picking && !targeting && !basePicking && !wbPicking) || e.button !== 0) return
             e.stopPropagation()
             e.preventDefault()
-            if (basePicking) pickBaseAt(e.clientX, e.clientY)
+            if (wbPicking) pickWbAt(e.clientX, e.clientY)
+            else if (basePicking) pickBaseAt(e.clientX, e.clientY)
             else if (picking) pickColorAt(e.clientX, e.clientY)
             else startTarget(e.clientX, e.clientY)
           }}
@@ -817,6 +899,11 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
           }}
           onPointerLeave={() => setLoupe(null)}
         >
+          {wbPicking && ready && (
+            <div className="base-pick-hint">
+              Click a part of the photo that should be neutral grey or white. <span className="muted">Esc to stop</span>
+            </div>
+          )}
           {basePicking && ready && (
             <div className="base-pick-hint">
               Click the clear film between frames or at the edge. <span className="muted">Esc to stop</span>
@@ -1076,6 +1163,11 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
 
               <Section
                 title="Light"
+                actions={
+                  <button className="link small no-drag" onClick={runAutoLight} disabled={!ready} title={`Auto Light: exposure, contrast and tones from the photo (${mod}U)`}>
+                    Auto
+                  </button>
+                }
                 onReset={
                   isDefaultGroup('tone') && isDefaultGroup('light')
                     ? undefined
@@ -1106,13 +1198,52 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
 
               <Section
                 title="Color"
+                actions={
+                  <button className="link small no-drag" onClick={runAutoColor} disabled={!ready} title="Auto Color: white balance and vibrance from the photo">
+                    Auto
+                  </button>
+                }
                 onReset={
                   isDefaultGroup('whiteBalance') && isDefaultGroup('color')
                     ? undefined
                     : () => commit({ ...params, whiteBalance: defaultParams().whiteBalance, color: defaultParams().color }, 'Reset Color')
                 }
               >
-                <div className="sub-label">White Balance</div>
+                <div className="wb-row">
+                  <span className="sub-label">White Balance</span>
+                  <select
+                    value={wbMode}
+                    disabled={!ready}
+                    onChange={(e) => {
+                      if (e.target.value === 'shot') commit({ ...params, whiteBalance: { temperature: 0, tint: 0 } }, 'White Balance: Original')
+                      else if (e.target.value === 'auto') runAutoWb()
+                    }}
+                    aria-label="White balance"
+                  >
+                    <option value="shot">Original</option>
+                    <option value="auto">Auto</option>
+                    {wbMode === 'custom' && <option value="custom">Custom</option>}
+                  </select>
+                  <button
+                    className={wbPicking ? 'target-tool active' : 'target-tool'}
+                    disabled={!ready}
+                    onClick={() => {
+                      setWbPicking(!wbPicking)
+                      setPicking(false)
+                      setTargeting(false)
+                      setBasePicking(false)
+                    }}
+                    aria-pressed={wbPicking}
+                    aria-label="White balance selector"
+                    title={wbPicking ? 'Click a neutral part of the photo (Esc to stop)' : 'White balance selector: click a part of the photo that should be neutral'}
+                  >
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                      <path d="m14.5 6.5 3 3" />
+                      <path d="M16 3.5a2.1 2.1 0 0 1 3 3l-2 2-3-3z" />
+                      <path d="M14 8 6 16l-1.5 3.5L8 18l8-8" />
+                    </svg>
+                  </button>
+                </div>
                 {slider('whiteBalance', 'temperature', 'Temperature', { min: -100, max: 100, format: signed, track: 'temp' })}
                 {slider('whiteBalance', 'tint', 'Tint', { min: -100, max: 100, format: signed, track: 'tint' })}
                 {slider('color', 'vibrance', 'Vibrance', { min: -100, max: 100, format: signed })}
