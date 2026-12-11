@@ -16,7 +16,8 @@ import type {
 } from '../../../shared/types'
 import { MIME, readFileDrag, startFileDrag } from '../lib/drag'
 import { thumbUrl } from '../lib/format'
-import { addStyleLayers, readMapStyle, saveMapStyle } from '../lib/mapStyle'
+import { addStyleLayers, MAP_MAX_ZOOM, readMapStyle, saveMapStyle } from '../lib/mapStyle'
+import { smoothWheelZoom } from '../lib/smoothWheelZoom'
 import { MAP_STYLES } from '../../../shared/mapStyles'
 import { guessOffset, matchPhotos, parseGpx, type Track } from '../lib/gpx'
 import MapServicesDialog from './MapServicesDialog'
@@ -218,9 +219,14 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice, 
       zoomControl: false,
       attributionControl: false,
       worldCopyJump: true,
+      // Fractional zoom: the wheel and pinch ease in smoothly (smoothWheelZoom), not in steps
+      scrollWheelZoom: false,
+      zoomSnap: 0,
+      zoomDelta: 0.5,
       minZoom: 2,
-      maxZoom: 19
+      maxZoom: MAP_MAX_ZOOM
     }).setView([20, 0], 2)
+    const stopWheelZoom = smoothWheelZoom(map)
 
     const layer = L.markerClusterGroup({
       showCoverageOnHover: false,
@@ -274,6 +280,7 @@ export default function MapView({ listing, size, onCount, onOpenFile, onNotice, 
     return () => {
       clearTimeout(foldCredit)
       resize.disconnect()
+      stopWheelZoom()
       map.remove()
       mapRef.current = null
       layerRef.current = null

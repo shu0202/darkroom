@@ -5,6 +5,9 @@ import { DEFAULT_MAP_STYLE, mapStyle, type MapStyle, type MapStyleId } from '../
 // it is kept in localStorage; the Viewer's small map uses the same style.
 const STYLE_KEY = 'darkroom.map.style'
 
+/** The Map view's closest zoom; above a layer's maxNativeZoom Leaflet enlarges its tiles */
+export const MAP_MAX_ZOOM = 22
+
 export function readMapStyle(): MapStyle {
   try {
     return mapStyle(localStorage.getItem(STYLE_KEY) ?? DEFAULT_MAP_STYLE)
@@ -28,7 +31,7 @@ export function saveMapStyle(id: MapStyleId): void {
 export function addStyleLayers(map: L.Map, style: MapStyle, osmKey: string): () => void {
   const layers = style.layers.map((layer, i) =>
     L.tileLayer(`tile://${layer.key === 'osm' ? osmKey : layer.key}/{z}/{x}/{y}.png`, {
-      maxZoom: 19,
+      maxZoom: MAP_MAX_ZOOM,
       maxNativeZoom: layer.maxNativeZoom,
       zIndex: i + 1,
       className: layer.invert ? 'map-tiles map-tiles-invert' : 'map-tiles'
