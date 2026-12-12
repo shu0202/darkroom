@@ -1,5 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 512 512">
-  <rect x="50" y="50" width="412" height="412" rx="92" fill="#1c1209"/>
-  <rect x="66" y="66" width="380" height="380" rx="78" fill="none" stroke="#e9a35a" stroke-width="14"/>
-  <text x="256" y="318" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-weight="500" font-size="196" fill="#e9a35a" letter-spacing="-6">Dr</text>
+  <defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b1a0e"/><stop offset="1" stop-color="#0f0804"/></linearGradient></defs>
+  <rect x="50" y="50" width="412" height="412" rx="92" fill="url(#bg)"/>
+  <circle cx="392" cy="120" r="16" fill="#e0452b"/>
+  <circle cx="392" cy="120" r="30" fill="#e0452b" opacity="0.18"/>
+  <g font-family="Avenir Next, Futura, Helvetica Neue, sans-serif" font-weight="800" font-size="122" letter-spacing="-5">
+    <text x="92" y="266" fill="#f3e6d2">dark</text>
+    <text x="92" y="380" fill="#e9a35a">room</text>
+  </g>
 </svg>
