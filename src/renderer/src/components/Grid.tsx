@@ -123,6 +123,10 @@ export default function Grid({
           aria-pressed={selected.has(f.path)}
           draggable
           onClick={(e) => clickFile(e, i)}
+          onContextMenu={(e) => {
+            e.preventDefault()
+            void window.api.showFileMenu(f.path)
+          }}
           onDragStart={(e) => dragFile(e, f)}
           onDragEnd={() => setDragging(new Set())}
         >

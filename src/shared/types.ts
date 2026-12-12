@@ -249,6 +249,8 @@ export interface DarkroomApi {
   chooseExportFolder(): Promise<string | null>
   /** Shows a file that the app exported in Finder / Explorer */
   revealExport(path: string): Promise<void>
+  /** Native right-click menu for a photo in an opened folder (Show in Finder / Explorer) */
+  showFileMenu(path: string): Promise<void>
   /** Render worker window only */
   onRenderJob(cb: (job: RenderJob) => void): () => void
   renderReady(): void

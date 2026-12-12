@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, shell } from 'electron'
 import { allowRoot, assertAllowed } from './access'
 import { kindOfFile } from './formats'
 import { getEditedFull, getEditedThumb } from './edited'
@@ -293,6 +293,13 @@ function registerIpc(): void {
   })
   ipcMain.handle('export:reveal', (_e, file: unknown) => {
     if (wasExported(file)) shell.showItemInFolder(file)
+  })
+  ipcMain.handle('file:menu', (e, file: unknown) => {
+    const abs = assertAllowed(file)
+    const reveal = process.platform === 'darwin' ? 'Show in Finder' : process.platform === 'win32' ? 'Show in Explorer' : 'Show in Folder'
+    Menu.buildFromTemplate([{ label: reveal, click: () => shell.showItemInFolder(abs) }]).popup({
+      window: BrowserWindow.fromWebContents(e.sender) ?? undefined
+    })
   })
   ipcMain.handle('presets:list', () => listPresets())
   ipcMain.handle('presets:save', (_e, name: unknown, groups: unknown, params: unknown, group: unknown) => savePreset(name, groups, params, group))

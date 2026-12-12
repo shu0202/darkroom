@@ -34,6 +34,7 @@ const api: DarkroomApi = {
   },
   chooseExportFolder: () => ipcRenderer.invoke('export:chooseFolder'),
   revealExport: (path) => ipcRenderer.invoke('export:reveal', path),
+  showFileMenu: (path) => ipcRenderer.invoke('file:menu', path),
   onRenderJob: (cb) => {
     const listener = (_e: IpcRendererEvent, job: RenderJob): void => cb(job)
     ipcRenderer.on('render:job', listener)
