@@ -22,7 +22,7 @@ import type { Mask, MaskComponent } from '../../../shared/masks'
 import { fitAspect, flipGeometry, frameSize, outputToSource, rotateGeometry } from '../lib/gl/geometry'
 import { autoDenoise, EditPipeline, type Histogram, type RangePreview } from '../lib/gl/pipeline'
 import { mixWeights } from '../lib/mixer'
-import { autoLight, autoVibrance, autoWhiteBalance, frameSamples, neutralize, type WhiteBalance } from '../lib/autoAdjust'
+import { autoLight, autoVibrance, autoWhiteBalance, frameSamples, neutralize, type FrameSamples, type WhiteBalance } from '../lib/autoAdjust'
 import { setHistoryHandler } from '../lib/history'
 import { useEdits, type SaveStatus } from '../lib/useEdits'
 import { applyPresetAmount, errorText, usePresets } from '../lib/presets'
@@ -705,10 +705,10 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
   const matrixFor = (wb: WhiteBalance) => pipelineRef.current!.whiteMatrix({ ...params, whiteBalance: wb })
 
   /** Samples of the cropped frame as it enters `pass`, with these edits */
-  const frameBefore = (p: EditParams, pass: string): Float32Array | null => {
+  const frameBefore = (p: EditParams, pass: string): FrameSamples | null => {
     const img = pipelineRef.current?.pixelsBefore(p, pass)
     const s = img ? frameSamples(img, srcSize[0], srcSize[1], p.geometry) : null
-    return s?.length ? s : null
+    return s?.rgb.length ? s : null
   }
 
   /** Auto Light: Exposure, Contrast, Highlights, Shadows, Whites and Blacks from the photo (Brightness stays) */
@@ -721,7 +721,7 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
 
   /** Auto white balance; remembered, so the White Balance dropdown shows "Auto" while it is unchanged */
   const findAutoWb = (): { wb: WhiteBalance; samples: Float32Array } | null => {
-    const samples = frameBefore(params, 'develop')
+    const samples = frameBefore(params, 'develop')?.rgb
     if (!samples || !pipelineRef.current) return null
     const wb = autoWhiteBalance(samples, { temperature: 0, tint: 0 }, matrixFor)
     autoWb.current = { ...wb, path: file.path }

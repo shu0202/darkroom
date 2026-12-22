@@ -11,15 +11,23 @@ const LUMA: Vec3 = [0.2126, 0.7152, 0.0722]
 /** Grid of samples across the cropped frame (what the export shows), on the long side */
 const GRID = 160
 
+export interface FrameSamples {
+  /** Linear RGB, three values per sample */
+  rgb: Float32Array
+  /** One weight per sample: 1 in the middle of the frame, falling to about 0.1 in the corners */
+  centre: Float32Array
+}
+
 /**
  * Linear RGB samples of the cropped, rotated frame, read from a small image of the whole source.
  * The crop matters: Lightroom's Auto also looks only at what is inside the crop.
  */
-export function frameSamples(img: ScanImage, srcW: number, srcH: number, geometry: EditParams['geometry']): Float32Array {
+export function frameSamples(img: ScanImage, srcW: number, srcH: number, geometry: EditParams['geometry']): FrameSamples {
   const aspect = srcW / srcH
   const cols = aspect >= 1 ? GRID : Math.max(8, Math.round(GRID * aspect))
   const rows = aspect >= 1 ? Math.max(8, Math.round(GRID / aspect)) : GRID
   const out = new Float32Array(cols * rows * 3)
+  const centre = new Float32Array(cols * rows)
   let n = 0
   for (let j = 0; j < rows; j++) {
     for (let i = 0; i < cols; i++) {
@@ -28,12 +36,15 @@ export function frameSamples(img: ScanImage, srcW: number, srcH: number, geometr
       const x = Math.min(img.width - 1, Math.floor(u * img.width))
       const y = Math.min(img.height - 1, Math.floor(v * img.height))
       const k = (y * img.width + x) * 3
+      const dx = (i + 0.5) / cols - 0.5
+      const dy = (j + 0.5) / rows - 0.5
+      centre[n / 3] = Math.exp(-4.6 * (dx * dx + dy * dy))
       out[n++] = img.data[k]
       out[n++] = img.data[k + 1]
       out[n++] = img.data[k + 2]
     }
   }
-  return out.subarray(0, n)
+  return { rgb: out.subarray(0, n), centre: centre.subarray(0, n / 3) }
 }
 
 function percentile(sorted: Float32Array, p: number): number {
@@ -53,32 +64,37 @@ export interface AutoLight {
   light: EditParams['light']
 }
 
-/**
- * Auto Light from linear samples of the image as it enters the tone pass, with Exposure at 0.
- * Exposure brings the scene's average (log) brightness to mid grey; Contrast evens out a flat or
- * a harsh spread; Highlights and Shadows pull in the ends; Whites and Blacks then set the end
- * points just inside clipping, like levels.
- */
-export function autoLight(samples: Float32Array): AutoLight {
-  const n = samples.length / 3
-  const y = new Float32Array(n)
-  for (let i = 0; i < n; i++) y[i] = Math.max(0, LUMA[0] * samples[i * 3] + LUMA[1] * samples[i * 3 + 1] + LUMA[2] * samples[i * 3 + 2])
-  const sorted = y.slice().sort()
+/** Brightest perceptual level (0–1) that Auto Light may give to skin, and to the middle of the frame */
+const SKIN_MAX = 0.68
+const CENTRE_MAX = 0.74
 
-  // Exposure: log average of the middle 98 %, so a few lamps or deep shadows do not pull it
-  const lo = percentile(sorted, 0.01)
-  const hi = percentile(sorted, 0.99)
+/** Skin-like color (light or dark skin): orange hue, moderate saturation, not near black. Linear RGB in. */
+function isSkin(r: number, g: number, b: number): boolean {
+  if (r <= g || g <= b || r < 0.02) return false
+  // Perceptual values, so the limits match what the eye sees
+  const er = Math.pow(r, 1 / 2.2)
+  const eg = Math.pow(g, 1 / 2.2)
+  const eb = Math.pow(b, 1 / 2.2)
+  const saturation = (er - eb) / er
+  const hue = (60 * (eg - eb)) / (er - eb)
+  return saturation > 0.15 && saturation < 0.6 && hue > 5 && hue < 42
+}
+
+/** The value below which the fraction `p` of the total weight lies */
+function weightedPercentile(values: number[], weights: number[], p: number): number {
+  const order = values.map((_, i) => i).sort((a, b) => values[a] - values[b])
+  const total = weights.reduce((a, b) => a + b, 0)
   let sum = 0
-  let count = 0
-  for (const v of sorted) {
-    if (v < lo || v > hi) continue
-    sum += Math.log(v + 1e-4)
-    count++
+  for (const i of order) {
+    sum += weights[i]
+    if (sum >= p * total) return values[i]
   }
-  const key = count ? Math.exp(sum / count) : 0.18
-  // Short of the full way to mid grey: a night or snow scene keeps some of its mood
-  const ev = clamp(0.85 * Math.log2(0.17 / Math.max(key, 1e-4)), -3, 3)
-  const exposure = Number((Math.round(ev / 0.05) * 0.05).toFixed(2))
+  return 0
+}
+
+/** Contrast, Highlights, Shadows, Whites and Blacks for luminances `y` at one Exposure */
+function tonesAt(y: Float32Array, exposure: number): AutoLight {
+  const n = y.length
   const gain = Math.pow(2, exposure)
 
   // Contrast: the spread between the darkest and brightest 5 % (perceptual), against a normal spread
@@ -110,6 +126,72 @@ export function autoLight(samples: Float32Array): AutoLight {
   const blacks = Math.round(clamp(0.6 * (-black / 0.1) * 100, -60, 60))
 
   return { tone: { exposure, contrast }, light: { highlights, shadows, whites, blacks } }
+}
+
+/** Perceptual brightness of a luminance after all of Auto Light's sliders */
+function levelAfter(y: number, { tone, light }: AutoLight): number {
+  const e = lights(toE(y * Math.pow(2, tone.exposure), 1 + (tone.contrast / 100) * 0.6), light.highlights / 100, light.shadows / 100)
+  const black = -0.1 * (light.blacks / 100)
+  const white = 1 - 0.15 * (light.whites / 100)
+  return (e - black) / (white - black)
+}
+
+/**
+ * Auto Light from linear samples of the image as it enters the tone pass, with Exposure at 0.
+ * Exposure brings the scene's average (log) brightness toward mid grey, but only as far as the
+ * subject and the bright tones allow; Contrast evens out a flat or a harsh spread; Highlights and
+ * Shadows pull in the ends; Whites and Blacks then set the end points just inside clipping.
+ */
+export function autoLight({ rgb, centre }: FrameSamples): AutoLight {
+  const n = rgb.length / 3
+  const y = new Float32Array(n)
+  for (let i = 0; i < n; i++) y[i] = Math.max(0, LUMA[0] * rgb[i * 3] + LUMA[1] * rgb[i * 3 + 1] + LUMA[2] * rgb[i * 3 + 2])
+  const sorted = y.slice().sort()
+
+  // Log average of the middle 98 %, so a few lamps or deep shadows do not pull it. The middle of
+  // the frame counts more than the edges, where a dark background would ask for too much light.
+  const lo = percentile(sorted, 0.01)
+  const hi = percentile(sorted, 0.99)
+  let sum = 0
+  let weight = 0
+  for (let i = 0; i < n; i++) {
+    if (y[i] < lo || y[i] > hi) continue
+    sum += Math.log(y[i] + 1e-4) * centre[i]
+    weight += centre[i]
+  }
+  const key = weight ? Math.exp(sum / weight) : 0.18
+  // Short of the full way to mid grey: a night or snow scene keeps its mood. A dark photo is
+  // often meant to be dark, so brightening goes less far than darkening.
+  const wanted = Math.log2(0.17 / Math.max(key, 1e-4))
+  let ev = clamp((wanted > 0 ? 0.6 : 0.85) * wanted, -3, 2)
+
+  // Bright tones that still have detail stay below white (areas that are already white do not count)
+  const detailed = sorted.filter((v) => v < 0.9)
+  if (ev > 0 && detailed.length) ev = Math.min(ev, Math.max(0, Math.log2(0.95 / Math.max(percentile(detailed, 0.97), 1e-4))))
+
+  // The subject: skin anywhere in the frame, and the brighter part of the middle
+  const skin: number[] = []
+  const skinWeight: number[] = []
+  for (let i = 0; i < n; i++) {
+    if (!isSkin(rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2])) continue
+    skin.push(y[i])
+    skinWeight.push(centre[i])
+  }
+  const skinLevel = skin.length >= 0.015 * n ? weightedPercentile(skin, skinWeight, 0.75) : 0
+  const centreLevel = weightedPercentile(Array.from(y), Array.from(centre), 0.8)
+
+  // Lower Exposure in slider steps until the subject is not too bright after all the sliders.
+  // Skin may go a little darker than the original; the middle of the frame only loses its increase.
+  const STEP = 0.05
+  let steps = Math.round(ev / STEP)
+  let result = tonesAt(y, Number((steps * STEP).toFixed(2)))
+  const tooBright = (): boolean =>
+    (steps > -6 && levelAfter(skinLevel, result) > SKIN_MAX) || (steps > 0 && levelAfter(centreLevel, result) > CENTRE_MAX)
+  while (tooBright()) {
+    steps--
+    result = tonesAt(y, Number((steps * STEP).toFixed(2)))
+  }
+  return result
 }
 
 const apply = (m: Mat3, c: ArrayLike<number>, o = 0): Vec3 => [
