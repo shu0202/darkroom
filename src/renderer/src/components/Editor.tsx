@@ -593,7 +593,8 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
     setDenoiseError(null)
     let pipeline: EditPipeline | null = null
     try {
-      const patch = await loadSource(patchUrl(file))
+      // The patch of a RAW file is a linear decode, not an image
+      const patch = await (file.kind === 'raw' ? loadLinear : loadSource)(patchUrl(file))
       pipeline = new EditPipeline(document.createElement('canvas'))
       pipeline.setSource(patch)
       const sigma = pipeline.noiseSigma(paramsRef.current)
