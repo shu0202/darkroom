@@ -7,6 +7,7 @@ import { usePresets } from '../lib/presets'
 import { stockFor } from '../lib/stocks'
 import FilmArt from './FilmBox'
 import { LabelChips } from './Labels'
+import Spinner from './Spinner'
 
 const mod = navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl'
 
@@ -212,17 +213,24 @@ function SelectionBar({
 }
 
 function Thumb({ file }: { file: MediaEntry }): React.JSX.Element {
+  const url = thumbUrl(file)
   const [failed, setFailed] = useState(false)
+  // The URL, not a flag: new edits change it, and the sign shows again until the new image is there
+  const [loaded, setLoaded] = useState<string | null>(null)
   if (failed) return <span className="muted small">No preview</span>
   return (
-    <img
-      src={thumbUrl(file)}
-      loading="lazy"
-      decoding="async"
-      alt=""
-      draggable={false}
-      onError={() => setFailed(true)}
-    />
+    <>
+      <img
+        src={url}
+        loading="lazy"
+        decoding="async"
+        alt=""
+        draggable={false}
+        onLoad={() => setLoaded(url)}
+        onError={() => setFailed(true)}
+      />
+      {loaded !== url && <Spinner />}
+    </>
   )
 }
 

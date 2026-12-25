@@ -5,6 +5,7 @@ import { formatBytes, formatShutter, previewUrl, thumbUrl } from '../lib/format'
 import { usePanZoom } from '../lib/zoom'
 import ExportDialog from './ExportDialog'
 import PhotoLocation from './PhotoLocation'
+import Spinner from './Spinner'
 
 interface Props {
   files: MediaEntry[]
@@ -118,6 +119,7 @@ export default function Viewer({ files, index, onIndex, onClose, onEdit, onShowO
             {...zoom.handlers}
           />
         )}
+        {!loaded && !failed && <Spinner label={file.edited ? 'Loading edits…' : 'Loading photo…'} />}
         {loaded && zoom.actual !== null && (
           <div className="zoom-bar" onClick={(e) => e.stopPropagation()}>
             <button className="icon" aria-label="Zoom out" disabled={!zoom.zoomed} onClick={() => zoom.command('out')}>

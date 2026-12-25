@@ -18,7 +18,7 @@ export interface MediaEntry {
   ext: string
   kind: MediaKind
   size: number
-  /** A `<photo>.edit.json` sidecar exists next to the file */
+  /** The photo has edits in its sidecar (`.darkroom/<photo>.edit.json`) */
   edited?: boolean
   /** When the edits last changed (ms); part of thumbnail and preview URLs, so they reload after an edit */
   editedAt?: number

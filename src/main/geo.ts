@@ -6,7 +6,7 @@ import type { GeoPhoto, MediaEntry, PhotoGeo, TrackFile } from '../shared/types'
 import { assertAllowed } from './access'
 import { listFolder } from './library'
 import { readRawMeta, type RawMeta } from './rawMeta'
-import { readSidecar, setLocation, sidecarPath } from './sidecar'
+import { readPhotoSidecar, setLocation } from './sidecar'
 import type { GeoLocation } from '../shared/edits'
 
 // GPS locations for the Map view. Reading EXIF is fast, but a folder of thousands of RAW files
@@ -216,7 +216,7 @@ export async function readTracks(paths: string[]): Promise<{ files: TrackFile[];
 
 /** Where a photo was taken, as the Map view shows it: the sidecar's location, else EXIF GPS */
 export async function photoLocation(file: string): Promise<GeoLocation | null> {
-  const side = await readSidecar(sidecarPath(file)).catch(() => null)
+  const side = await readPhotoSidecar(file).catch(() => null)
   if (side && side.location !== undefined) return side.location
   const r = await readGps(file)
   return r.lat !== undefined && r.lon !== undefined ? { lat: r.lat, lon: r.lon } : null
@@ -225,7 +225,7 @@ export async function photoLocation(file: string): Promise<GeoLocation | null> {
 /** A photo's location for the Viewer: where it shows, and where that comes from */
 export async function photoGeo(raw: unknown): Promise<PhotoGeo> {
   const file = assertAllowed(raw)
-  const side = await readSidecar(sidecarPath(file)).catch(() => null)
+  const side = await readPhotoSidecar(file).catch(() => null)
   const r = await readGps(file)
   const exif = r.lat !== undefined && r.lon !== undefined ? { lat: r.lat, lon: r.lon } : null
   if (side && side.location !== undefined) return { location: side.location, source: side.location ? 'manual' : null, exif }

@@ -3,13 +3,20 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { MoveResult } from '../shared/types'
 import { assertAllowed } from './access'
-import { sidecarPath } from './sidecar'
+import { makeEditsDir } from './editsDir'
+import { oldSidecarPath, sidecarPath } from './sidecar'
 
 const exists = (p: string): Promise<boolean> =>
   fs.lstat(p).then(
     () => true,
     () => false
   )
+
+/** The photo's sidecar file (in the edits folder, or in its old place), or null */
+async function sidecarOf(photo: string): Promise<string | null> {
+  for (const file of [sidecarPath(photo), oldSidecarPath(photo)]) if (await exists(file)) return file
+  return null
+}
 
 async function moveOne(from: string, to: string): Promise<void> {
   try {
@@ -37,8 +44,9 @@ export async function moveFiles(files: unknown, dest: unknown): Promise<MoveResu
       if (!(await fs.stat(from)).isFile()) throw new Error('Not a file')
       if (await exists(to)) throw new Error(`${path.basename(from)} is already in that folder`)
       // The edits travel with the photo; a sidecar already at the target blocks the move too
-      const edits = (await exists(sidecarPath(from))) ? sidecarPath(from) : null
-      if (edits && (await exists(sidecarPath(to)))) throw new Error(`Edits for ${path.basename(from)} are already in that folder`)
+      const edits = await sidecarOf(from)
+      if (edits && (await sidecarOf(to))) throw new Error(`Edits for ${path.basename(from)} are already in that folder`)
+      if (edits) await makeEditsDir(dir)
       await moveOne(from, to)
       if (edits) await moveOne(edits, sidecarPath(to))
       result.moved.push({ from, to })

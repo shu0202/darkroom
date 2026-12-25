@@ -13,7 +13,7 @@ Personal photo browser and editor. Targets: macOS (main) and Windows. Not for co
 
 Rules:
 
-- **Non-destructive edits.** Never change the original file. Keep edit parameters in a JSON sidecar next to the photo (for example `IMG_001.CR3.edit.json`).
+- **Non-destructive edits.** Never change the original file. Keep edit parameters in a JSON sidecar in a hidden folder next to the photo (for example `.darkroom/IMG_001.CR3.edit.json`).
 - **Two resolutions.** Edit on a proxy at screen size. Render at full resolution only for export.
 - **Folder access.** The renderer can only read files below folders that the user opened.
 
@@ -49,7 +49,7 @@ Estimate: 1–2 weeks.
 - [x] Edit view: photo canvas plus an adjustments panel (**Edit** button or **E** in the viewer, Esc to go back)
 - [x] GPU pipeline (`src/renderer/src/lib/gl`): WebGL2, sRGB source decoded to linear light, RGBA16F passes `develop → tone → color → output`
 - [x] Screen-sized proxy (`photo://proxy/`, 2560 px long edge, served with CORS for WebGL)
-- [x] Sidecar JSON (`<photo>.edit.json`, `version` field): autosave, atomic write, removed when all edits are reset
+- [x] Sidecar JSON (`.darkroom/<photo>.edit.json`, `version` field): autosave, atomic write, removed when all edits are reset
 - [x] Undo / redo (Edit menu, ⌘Z / ⇧⌘Z, buttons), reset per slider (double-click), per group and all
 - [x] Adjustments: exposure, brightness, contrast, white balance (temperature / tint, Bradford adaptation), saturation, vibrance
 - [x] Color balance (shadows / midtones / highlights: hue + amount) — now Color Grading with wheels, see below
@@ -165,7 +165,7 @@ Estimate: 3–6 weeks.
   - [x] **Ignore border** (0–25 % per side) leaves the rebate and sprocket holes out of the levels; a dashed line on the photo shows the measured area (the band outside it is darkened a little; it follows crop and rotation; `BorderOverlay.tsx`)
   - [x] Tone profiles: Neutral, Frontier-like, Noritsu-like, Linear (per-channel curve in gamma 2.2 space + saturation); thumbnails drawn on the CPU from the scan
   - [x] Color after inversion: Temperature / Tint (the White Balance values), Shadow color and Highlight color (cool ↔ warm crossover)
-  - [x] Roll sync: **This frame / Whole roll** in the panel; the roll sheet reads every frame of the folder, marks frames whose film base has another colour (> 5 %, brightness divided out), levels from the reference or the median of the synced frames, and **Sync** writes the settings into each frame's sidecar plus `darkroom-roll.json` in the folder
+  - [x] Roll sync: **This frame / Whole roll** in the panel; the roll sheet reads every frame of the folder, marks frames whose film base has another colour (> 5 %, brightness divided out), levels from the reference or the median of the synced frames, and **Sync** writes the settings into each frame's sidecar plus `.darkroom/darkroom-roll.json` in the folder
   - [x] Film stock label picks the starting film type and profile (Tri-X / HP5 → B&W; Portra / Ektar → Frontier-like; CineStill / Vision3 → Neutral; other → Noritsu-like)
   - [x] First pass of the pipeline (`negative`); when it converts, the develop pass skips the camera matrix, profile and base exposure, and a full-size RAW decode keeps the as-shot white balance
   - [x] Sidecar group `negative`; **Negative** button in the editor bar shows the plain scan

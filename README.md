@@ -29,6 +29,15 @@ Personal photo browser and editor (Electron + React + TypeScript).
 Thumbnails and previews are cached in the app's user-data folder (`cache/`).
 Folder labels are kept in the same folder, in `labels.json`, keyed by the absolute folder path.
 
+## Where edits are saved
+
+Edits are saved in a hidden `.darkroom` folder inside each photo folder, one `<photo>.edit.json` per
+photo. They are not in the app, so they stay when you delete it, and they move and are backed up with
+the photo folder. Press **⌘⇧.** in Finder to see hidden folders. Edit files that older versions put
+next to the photos move there when you open the folder.
+
+To move single photos, use Darkroom (it moves their edits too). Finder moves only the photo.
+
 ## Map view
 
 **Map** at the left of the toolbar shows the photos of the open folder (and its subfolders) on an
@@ -90,7 +99,7 @@ starting film type and profile.
 **Roll sync**: set **Whole roll** on one good frame, then **Open roll sheet…** and **Sync**. Every frame of the
 folder gets the same film base and levels, so colours match from frame to frame. Click a frame in the sheet to
 keep its own base (frames from another roll are marked). The roll settings are saved in
-`darkroom-roll.json` in the folder, and in each frame's `.edit.json`.
+`.darkroom/darkroom-roll.json` in the folder, and in each frame's `.edit.json`.
 
 ## Camera profiles (DCP)
 

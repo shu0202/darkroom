@@ -2,7 +2,7 @@ import { defaultMasks, normalizeMasks, type Masks } from './masks'
 import { defaultNegative, normalizeNegative, type Negative } from './negative'
 
 /**
- * Non-destructive edit parameters. Saved as JSON next to the photo (`<photo>.edit.json`).
+ * Non-destructive edit parameters. Saved as JSON in a hidden folder next to the photo (`.darkroom/<photo>.edit.json`).
  * Groups match preset groups, so a preset can copy one group as a whole.
  */
 export const EDIT_VERSION = 1
