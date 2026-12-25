@@ -18,7 +18,7 @@ import HistoryPanel, { type Snapshot } from './HistoryPanel'
 import PresetPanel from './PresetPanel'
 import MasksPanel from './MasksPanel'
 import MaskOverlay, { type BrushSettings, type MaskCreate } from './MaskOverlay'
-import type { Mask, MaskComponent } from '../../../shared/masks'
+import { defaultAdjust, newId, usesSubject, type Mask, type MaskComponent, type MaskMode } from '../../../shared/masks'
 import { fitAspect, flipGeometry, frameSize, outputToSource, rotateGeometry } from '../lib/gl/geometry'
 import { autoDenoise, EditPipeline, type Histogram, type RangePreview } from '../lib/gl/pipeline'
 import { mixWeights } from '../lib/mixer'
@@ -27,6 +27,7 @@ import { setHistoryHandler } from '../lib/history'
 import { useEdits, type SaveStatus } from '../lib/useEdits'
 import { applyPresetAmount, errorText, usePresets } from '../lib/presets'
 import { loadLut, useLuts } from '../lib/luts'
+import { loadSubject, subjectUrl, useSubject } from '../lib/subject'
 import { loadCameraProfile, useCameraProfiles } from '../lib/cameraProfiles'
 import { usePresetThumbs } from '../lib/presetThumbs'
 import { isLinear, loadLinear, loadSource, sourceSize, type EditSource } from '../lib/gl/source'
@@ -163,6 +164,10 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
   const [maskComp, setMaskComp] = useState<string | null>(null)
   const [maskCreate, setMaskCreate] = useState<MaskCreate | null>(null)
   const [maskOverlay, setMaskOverlay] = useState(false)
+  // A new Subject shows its overlay by itself, until the next change of the masks
+  const autoOverlay = useRef(false)
+  const [subjectBusy, setSubjectBusy] = useState(false)
+  const [subjectNote, setSubjectNote] = useState<string | null>(null)
   const [brush, setBrush] = useState<BrushSettings>({ size: 0.05, feather: 50, flow: 100 })
   // Develop tool: the scan at a small size (film base and levels are measured on it), the film base
   // eyedropper, the plain-scan view, the folder's roll settings and the roll sheet
@@ -318,10 +323,19 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
   // The plain scan shows while the film base is picked, and while the Negative button is on
   const scanView = isConverting(params.negative) && (basePicking || showScan)
 
+  // The presets the panel shows (open groups, search); only those get thumbnails
+  const [shownPresets, setShownPresets] = useState<Preset[]>([])
+  // The photo's subject mask, loaded once the edits or a shown preset use it
+  const subject = useSubject(
+    subjectUrl(src),
+    usesSubject(params.masks) || (tool === 'presets' && shownPresets.some((p) => usesSubject(p.params.masks)))
+  )
+
   // Coalesce renders to one per frame
   const frame = useRef<number | null>(null)
   useEffect(() => {
     if (!ready) return
+    pipelineRef.current?.setSubject(subject?.image ?? null)
     if (frame.current !== null) cancelAnimationFrame(frame.current)
     // Show Overlay: the selected mask in red (both renders below draw the canvas, so both get it)
     const overlayMask = tool === 'masks' && maskOverlay && !compare ? maskSel : null
@@ -346,7 +360,7 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
       if (h && shown === params) setHistogram(h)
     }, HISTOGRAM_DELAY_MS)
     return () => clearTimeout(t)
-  }, [params, compare, ready, cropping, preview, hoverPreset, tool, sourceImg, lutReady, scanView, maskOverlay, maskSel])
+  }, [params, compare, ready, cropping, preview, hoverPreset, tool, sourceImg, lutReady, scanView, maskOverlay, maskSel, subject])
 
   // The scan at a small size, for the Develop tool; RAW files wait for the full decode (the
   // embedded JPEG is already a rendered picture, not the scan's light)
@@ -425,9 +439,7 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
     if (applied && params !== applied.result) setApplied(null)
   }, [params, applied])
 
-  // The presets the panel shows (open groups, search); only those get thumbnails
-  const [shownPresets, setShownPresets] = useState<Preset[]>([])
-  const presetThumbs = usePresetThumbs(sourceImg, params, shownPresets, tool === 'presets')
+  const presetThumbs = usePresetThumbs(sourceImg, params, shownPresets, tool === 'presets', subject)
 
   const applyFromPanel = (p: Preset): void => {
     setHoverPreset(null)
@@ -475,6 +487,7 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
         }
         if ((e.key === 'o' || e.key === 'O') && !e.metaKey && !e.ctrlKey) {
           e.stopPropagation()
+          autoOverlay.current = false
           setMaskOverlay((v) => !v)
           return
         }
@@ -562,6 +575,45 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
   }
   const changeMaskComponent = (c: MaskComponent): void =>
     setMasks(params.masks.list.map((m) => (m.id === maskSel ? { ...m, components: m.components.map((x) => (x.id === c.id ? c : x)) } : m)))
+
+  useEffect(() => setSubjectNote(null), [file.path])
+
+  /** Finds the photo's subject, then adds it to the selected mask, or (mode null) as a new mask */
+  const addSubject = async (mode: MaskMode | null): Promise<void> => {
+    const target = maskSel
+    setMaskCreate(null)
+    setSubjectNote(null)
+    setSubjectBusy(true)
+    try {
+      const found = (await loadSubject(subjectUrl(src))).found
+      // The user can open another photo while the app looks
+      if (pathRef.current !== file.path) return
+      if (!found) {
+        setSubjectNote('No clear subject found in this photo. Use a brush instead.')
+        return
+      }
+      const now = paramsRef.current
+      const c: MaskComponent = { id: newId(), kind: 'subject', mode: mode ?? 'add', invert: false }
+      const list = now.masks.list
+      if (mode === null) {
+        const m: Mask = { id: newId(), name: list.some((x) => x.name === 'Subject') ? `Subject ${list.length + 1}` : 'Subject', visible: true, amount: 100, components: [c], adjust: defaultAdjust() }
+        commit({ ...now, masks: { list: [...list, m] } }, 'Subject Mask')
+        setMaskSel(m.id)
+      } else {
+        if (!list.some((m) => m.id === target)) return
+        commit({ ...now, masks: { list: list.map((m) => (m.id === target ? { ...m, components: [...m.components, c] } : m)) } }, mode === 'add' ? 'Add Subject' : 'Subtract Subject')
+      }
+      setMaskComp(c.id)
+      if (!maskOverlay) {
+        autoOverlay.current = true
+        setMaskOverlay(true)
+      }
+    } catch (err) {
+      if (pathRef.current === file.path) setSubjectNote(errorText(err))
+    } finally {
+      setSubjectBusy(false)
+    }
+  }
 
   const resetGroup = (group: keyof EditParams): void => commit({ ...params, [group]: defaultParams()[group] })
 
@@ -943,6 +995,7 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
               src={srcSize}
               geometry={params.geometry}
               masks={params.masks.list}
+              subjectCentre={subject?.centre ?? [0.5, 0.5]}
               selected={maskSel}
               component={maskComp}
               create={maskCreate}
@@ -1441,14 +1494,24 @@ export default function Editor({ file, files, labels, onClose, onSaved }: Props)
                 create={maskCreate}
                 overlay={maskOverlay}
                 brush={brush}
-                onChange={setMasks}
+                subjectBusy={subjectBusy}
+                subjectNote={subjectNote}
+                onSubject={(mode) => void addSubject(mode)}
+                onChange={(list) => {
+                  if (autoOverlay.current) setMaskOverlay(false)
+                  autoOverlay.current = false
+                  setMasks(list)
+                }}
                 onCommit={(list, label) => commit(list ? { ...params, masks: { list } } : undefined, label)}
                 onSelect={(m, c) => {
                   setMaskSel(m)
                   setMaskComp(c)
                 }}
                 onCreate={setMaskCreate}
-                onOverlay={setMaskOverlay}
+                onOverlay={(on) => {
+                  autoOverlay.current = false
+                  setMaskOverlay(on)
+                }}
                 onBrush={setBrush}
               />
             </Section>

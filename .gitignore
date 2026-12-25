@@ -1,6 +1,8 @@
 node_modules/
 out/
 dist/
+# Made by scripts/prepare-subject.cjs
+resources/
 .DS_Store
 *.log
 

@@ -6,14 +6,29 @@ directories:
 files:
   - out/**
   - package.json
+  # ONNX Runtime comes with the binaries of every system; each installer keeps only its own
+  # (${platform} is the system that builds, so make each installer on its own system;
+  # keep these here: a `files` list under mac: or win: would pack the whole project folder)
+  - '!**/node_modules/onnxruntime-node/bin/napi-v6/!(${platform})/**'
+  - '!**/node_modules/onnxruntime-node/bin/napi-v6/*/!(${arch})/**'
+# The subject detection model (see src/main/subject.ts)
+extraResources:
+  - from: resources/models
+    to: models
 # sharp ships native binaries; they must live outside the asar archive
 asarUnpack:
   - '**/node_modules/sharp/**'
   - '**/node_modules/@img/**'
   # LibRaw native addon (RAW decode)
   - '**/node_modules/lightdrift-libraw/**'
+  # ONNX Runtime (subject detection)
+  - '**/node_modules/onnxruntime-node/**'
 mac:
   target: dmg
+  extraResources:
+    # Apple Vision helper (native/subject-vision.swift)
+    - from: resources/bin
+      to: bin
   category: public.app-category.photography
   # "-" = ad-hoc signature. With no signature (null), the bundle keeps a broken
   # linker signature and macOS reports a downloaded copy as "damaged".

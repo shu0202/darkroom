@@ -5,6 +5,7 @@ import type { MoveResult } from '../shared/types'
 import { assertAllowed } from './access'
 import { makeEditsDir } from './editsDir'
 import { oldSidecarPath, sidecarPath } from './sidecar'
+import { subjectPath } from './subject'
 
 const exists = (p: string): Promise<boolean> =>
   fs.lstat(p).then(
@@ -46,9 +47,14 @@ export async function moveFiles(files: unknown, dest: unknown): Promise<MoveResu
       // The edits travel with the photo; a sidecar already at the target blocks the move too
       const edits = await sidecarOf(from)
       if (edits && (await sidecarOf(to))) throw new Error(`Edits for ${path.basename(from)} are already in that folder`)
-      if (edits) await makeEditsDir(dir)
+      const subject = (await exists(subjectPath(from))) ? subjectPath(from) : null
+      if (edits || subject) await makeEditsDir(dir)
+      // A subject mask with no photo is left over from another photo of that name
+      await fs.rm(subjectPath(to), { force: true })
       await moveOne(from, to)
       if (edits) await moveOne(edits, sidecarPath(to))
+      // The app can find the subject again, so a failure here does not matter
+      if (subject) await moveOne(subject, subjectPath(to)).catch(() => undefined)
       result.moved.push({ from, to })
     } catch (err) {
       result.skipped.push({ path: from, reason: err instanceof Error ? err.message : String(err) })

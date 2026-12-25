@@ -351,13 +351,14 @@ export function autoDenoise(sigma: [number, number, number]): Pick<Detail, 'lumi
  */
 const MASK_FRAG = `${HEAD}
 uniform int uCount;
-uniform float uKind[${MAX_COMPONENTS}];  // 0 linear, 1 radial, 2 brush
+uniform float uKind[${MAX_COMPONENTS}];  // 0 linear, 1 radial, 2 brush, 3 subject
 uniform vec4 uA[${MAX_COMPONENTS}];      // linear: x0 y0 x1 y1 · radial: cx cy rx ry · brush: texture unit
 uniform vec4 uB[${MAX_COMPONENTS}];      // radial: angle, feather; all: mode (+1 add, −1 subtract), invert
 uniform sampler2D uBrush0;
 uniform sampler2D uBrush1;
 uniform sampler2D uBrush2;
 uniform sampler2D uBrush3;
+uniform sampler2D uSubject; // grey: the photo's subject
 uniform vec2 uSize;
 uniform mat3 uWhite;
 uniform float uGain;
@@ -390,8 +391,10 @@ void main() {
       float sn = sin(-b.x);
       q = vec2(cs * q.x - sn * q.y, sn * q.x + cs * q.y) / a.zw;
       v = 1.0 - smoothstep(1.0 - max(b.y, 0.001), 1.0, length(q));
-    } else {
+    } else if (uKind[i] < 2.5) {
       v = brushAt(a.x);
+    } else {
+      v = texture(uSubject, vUv).r;
     }
     if (b.w > 0.5) v = 1.0 - v;
     m = b.z > 0.0 ? max(m, v) : m * (1.0 - v);
@@ -1029,6 +1032,7 @@ export class EditPipeline {
   private maskProgram: WebGLProgram | null = null
   private maskTarget: Target | null = null
   private brushTextures = new Map<string, { key: string; texture: WebGLTexture }>()
+  private subject: { image: HTMLImageElement; texture: WebGLTexture } | null = null
   /** Textures made during a render for a later pass (the base layer) */
   private runtime = new Map<string, WebGLTexture>()
   private blankTexture: WebGLTexture | null = null
@@ -1445,6 +1449,8 @@ export class EditPipeline {
     for (const t of this.cubes.values()) gl.deleteTexture(t)
     this.cubes.clear()
     this.disposeBaseTargets()
+    if (this.subject) gl.deleteTexture(this.subject.texture)
+    this.subject = null
     if (this.blankTexture) gl.deleteTexture(this.blankTexture)
     this.blankTexture = null
     if (this.basePrograms) for (const prog of Object.values(this.basePrograms)) gl.deleteProgram(prog)
@@ -1606,6 +1612,24 @@ export class EditPipeline {
   }
 
   /**
+   * The photo's subject mask, for Subject components (they are left out while there is none). It
+   * belongs to the photo, not to the source image, so it stays when the RAW decode replaces the JPEG.
+   */
+  setSubject(image: HTMLImageElement | null): void {
+    if (this.subject?.image === (image ?? undefined)) return
+    const { gl } = this
+    if (this.subject) gl.deleteTexture(this.subject.texture)
+    this.subject = null
+    if (!image) return
+    gl.activeTexture(gl.TEXTURE0)
+    const texture = this.texture()
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, image)
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
+    this.subject = { image, texture }
+  }
+
+  /**
    * Local adjustments: one full-size pass per mask that changes something (or is shown as an
    * overlay), ping-pong between the input's own target and one extra target. Returns the result.
    */
@@ -1663,6 +1687,11 @@ export class EditPipeline {
         kinds.push(1)
         a.push(c.cx * W, c.cy * H, Math.max(1, c.rx * W), Math.max(1, c.ry * H))
         b.push((c.angle * Math.PI) / 180, c.feather / 100, sign, inv)
+      } else if (c.kind === 'subject') {
+        if (!this.subject) continue
+        kinds.push(3)
+        a.push(0, 0, 0, 0)
+        b.push(0, 0, sign, inv)
       } else {
         // Each brush component has its own texture unit (1 … 4)
         const [bw, bh] = brushSize(W, H)
@@ -1695,6 +1724,9 @@ export class EditPipeline {
         gl.bindTexture(gl.TEXTURE_2D, this.blank())
       }
     }
+    gl.uniform1i(loc('uSubject'), 5)
+    gl.activeTexture(gl.TEXTURE5)
+    gl.bindTexture(gl.TEXTURE_2D, this.subject?.texture ?? this.blank())
     const pad = (v: number[], n: number): number[] => [...v, ...new Array(Math.max(0, n - v.length)).fill(0)]
     gl.uniform1i(loc('uCount'), kinds.length)
     gl.uniform1fv(loc('uKind'), pad(kinds, MAX_COMPONENTS))

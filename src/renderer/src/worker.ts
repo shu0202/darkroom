@@ -4,6 +4,8 @@ import { isLinear, loadSource, sourceSize, type EditSource } from './lib/gl/sour
 import { loadCameraProfile } from './lib/cameraProfiles'
 import { dcpName } from '../../shared/edits'
 import { loadLut } from './lib/luts'
+import { loadSubject, subjectUrl } from './lib/subject'
+import { usesSubject } from '../../shared/masks'
 
 // Runs in the hidden render worker window (index.html#render-worker): renders jobs from the
 // main process with the same pipeline as the editor.
@@ -36,6 +38,9 @@ export function startRenderWorker(): void {
     if (job.params.profile.lut) await loadLut(job.params.profile.lut)
     const profile = dcpName(job.params.profile.camera)
     if (profile && source && isLinear(source)) await loadCameraProfile(source.camera, profile)
+
+    // Without its mask the render would be wrong, so a failure here fails the job
+    pipeline.setSubject(usesSubject(job.params.masks) ? (await loadSubject(subjectUrl(job.url))).image : null)
 
     if (job.kind === 'preview') {
       pipeline.render(job.params)

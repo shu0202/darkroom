@@ -16,6 +16,7 @@ Personal photo browser and editor (Electron + React + TypeScript).
 | `npm run dev` | Start the app with hot reload |
 | `npm run typecheck` | Type-check main, preload and renderer |
 | `npm run build` | Build to `out/` |
+| `npm run subject:model` | Download the BiRefNet lite model for the Subject mask (115 MB; the `dist` commands do this too) |
 | `npm run dist:mac` | Make a `.dmg` in `dist/` (run on macOS) |
 | `npm run dist:win` | Make an installer in `dist/` (run on Windows) |
 
@@ -25,6 +26,7 @@ Personal photo browser and editor (Electron + React + TypeScript).
 - `src/preload` – the `window.api` bridge
 - `src/renderer` – React UI
 - `src/shared` – types used by all three
+- `native` – the Apple Vision helper for the Subject mask (Swift)
 
 Thumbnails and previews are cached in the app's user-data folder (`cache/`).
 Folder labels are kept in the same folder, in `labels.json`, keyed by the absolute folder path.
@@ -37,6 +39,27 @@ the photo folder. Press **⌘⇧.** in Finder to see hidden folders. Edit files 
 next to the photos move there when you open the folder.
 
 To move single photos, use Darkroom (it moves their edits too). Finder moves only the photo.
+
+## Subject mask
+
+In the **Masks** tool (**⇧W**), the **Subject** button (a person in a frame) finds the main people, animals
+or things in the photo and makes a mask of them. The red overlay shows the result until you move a
+slider. Use **Add** / **Subtract** with a brush to correct it, and **Invert** to get the background.
+A preset with a Subject mask finds the subject of each photo you apply it to.
+
+Everything runs on your computer; no photo is sent anywhere.
+
+| Detector | Used when | Time |
+|---|---|---|
+| Apple Vision | macOS 14 or later | Less than 1 second |
+| [BiRefNet lite](https://github.com/ZhengPeng7/BiRefNet) (MIT licence) | Windows, or when Apple Vision is not available or fails | About 10 seconds, with about 4 GB of free memory |
+
+`npm run dev` and `npm run build` compile the Apple Vision helper (it needs Xcode or its Command Line
+Tools: `xcode-select --install`), and on Windows they download the BiRefNet model. The `dist` commands
+put the model in both installers. The files go in `resources/`, which is not in git.
+
+The mask is saved as `.darkroom/<photo>.subject.png` and moves with the photo in Darkroom. Delete that
+file to find the subject again.
 
 ## Map view
 

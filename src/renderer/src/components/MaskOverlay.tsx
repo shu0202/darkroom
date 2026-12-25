@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Geometry } from '../../../shared/edits'
-import type { BrushComponent, LinearComponent, Mask, MaskComponent, MaskMode, RadialComponent } from '../../../shared/masks'
+import type { BrushComponent, DrawnKind, LinearComponent, Mask, MaskComponent, MaskMode, RadialComponent } from '../../../shared/masks'
 import { newId } from '../../../shared/masks'
 import { outputToSource, sourceToOutput } from '../lib/gl/geometry'
 
 /** What a drag on the photo does: draw a new component of this kind into the selected mask */
 export interface MaskCreate {
-  kind: MaskComponent['kind']
+  kind: DrawnKind
   mode: MaskMode
 }
 
@@ -24,6 +24,8 @@ interface Props {
   src: [number, number]
   geometry: Geometry
   masks: Mask[]
+  /** Middle of the photo's subject, for the pins of Subject masks */
+  subjectCentre: [number, number]
   selected: string | null
   component: string | null
   create: MaskCreate | null
@@ -46,7 +48,8 @@ interface Rect {
 }
 
 /** Where a mask's pin goes: its first component's anchor */
-function anchor(c: MaskComponent): [number, number] {
+function anchor(c: MaskComponent, subjectCentre: [number, number]): [number, number] {
+  if (c.kind === 'subject') return subjectCentre
   if (c.kind === 'linear') return [(c.x0 + c.x1) / 2, (c.y0 + c.y1) / 2]
   if (c.kind === 'radial') return [c.cx, c.cy]
   const p = c.strokes[0]?.points
@@ -356,7 +359,7 @@ export default function MaskOverlay(props: Props): React.JSX.Element | null {
         {handles}
         {masks.map((m) => {
           if (!m.components.length) return null
-          const [x, y] = toScreen(...anchor(m.components[0]))
+          const [x, y] = toScreen(...anchor(m.components[0], props.subjectCentre))
           return (
             <circle
               key={m.id}

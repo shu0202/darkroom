@@ -9,15 +9,16 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "predev": "node scripts/check-node.cjs",
+    "predev": "node scripts/check-node.cjs && node scripts/prepare-subject.cjs",
     "dev": "electron-vite dev",
-    "prebuild": "node scripts/check-node.cjs",
+    "prebuild": "node scripts/check-node.cjs && node scripts/prepare-subject.cjs",
     "build": "electron-vite build",
     "prepreview": "node scripts/check-node.cjs",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
-    "dist:mac": "npm run build && electron-builder --mac",
-    "dist:win": "npm run build && electron-builder --win",
+    "subject:model": "node scripts/prepare-subject.cjs --model",
+    "dist:mac": "npm run subject:model && npm run build && electron-builder --mac",
+    "dist:win": "npm run subject:model && npm run build && electron-builder --win",
     "postinstall": "install-electron"
   },
   "dependencies": {
@@ -25,6 +26,7 @@
     "leaflet": "^1.9.4",
     "leaflet.markercluster": "^1.5.3",
     "lightdrift-libraw": "1.0.1",
+    "onnxruntime-node": "1.31.1",
     "sharp": "^0.35.5"
   },
   "devDependencies": {

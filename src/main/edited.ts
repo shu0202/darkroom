@@ -8,6 +8,8 @@ import type { RawSize } from './raw'
 import { isConverting } from '../shared/negative'
 import { renderPreview } from './renderWorker'
 import { loadEdit } from './sidecar'
+import { subjectMask } from './subject'
+import { usesSubject } from '../shared/masks'
 
 // Thumbnails and viewer previews of edited photos. The render worker draws the editor proxy
 // with the sidecar's edits; the result is cached on disk by a hash of the edits, so a change
@@ -29,10 +31,11 @@ async function editOf(file: string): Promise<Edit | null> {
 /**
  * The URL the render worker loads a photo from. RAW files come as the full LibRaw decode
  * (16-bit linear), other photos as the editor proxy or the full-size source image.
- * The source is made first: building it inside a render job would wait for the same job queue.
+ * The source (and the subject mask, if the edits use it) is made first: building it inside a render job would wait for the same job queue.
  */
 export async function renderSourceUrl(file: string, kind: MediaKind, size: RawSize, params?: EditParams): Promise<string> {
   if (kind !== 'raw') await (size === 'proxy' ? getProxy(file, kind) : getFullSource(file, kind))
+  if (usesSubject(params?.masks)) await subjectMask(file, kind)
   const { mtimeMs } = await fs.stat(file)
   const host = kind === 'raw' ? 'raw' : size === 'proxy' ? 'proxy' : 'full'
   let url = `photo://${host}/?p=${encodeURIComponent(file)}&v=${Math.round(mtimeMs)}`
@@ -50,7 +53,7 @@ export async function renderSourceUrl(file: string, kind: MediaKind, size: RawSi
 export async function getEditedPreview(file: string, kind: MediaKind): Promise<string | null> {
   const edit = await editOf(file)
   if (!edit) return null
-  const url = await renderSourceUrl(file, kind, 'proxy')
+  const url = await renderSourceUrl(file, kind, 'proxy', edit.params)
   return cached(file, `edited:${edit.key}`, () => renderPreview(url, edit.params))
 }
 

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import {
   defaultAdjust,
+  type DrawnKind,
   MAX_BRUSHES,
   MAX_COMPONENTS,
   MAX_MASKS,
@@ -20,17 +21,23 @@ interface Props {
   create: MaskCreate | null
   overlay: boolean
   brush: BrushSettings
+  /** The app looks for the subject of the photo */
+  subjectBusy: boolean
+  /** Why the last Subject could not be added */
+  subjectNote: string | null
   /** Live change of the mask list (a slider drag) */
   onChange(list: Mask[]): void
   /** A finished change, as one undo step */
   onCommit(list?: Mask[], label?: string): void
   onSelect(mask: string | null, component: string | null): void
   onCreate(create: MaskCreate | null): void
+  /** Finds the subject and adds it to the selected mask, or (mode null) as a new mask */
+  onSubject(mode: MaskMode | null): void
   onOverlay(on: boolean): void
   onBrush(b: BrushSettings): void
 }
 
-const KIND_NAME: Record<MaskComponent['kind'], string> = { brush: 'Brush', linear: 'Linear Gradient', radial: 'Radial Gradient' }
+const KIND_NAME: Record<MaskComponent['kind'], string> = { brush: 'Brush', linear: 'Linear Gradient', radial: 'Radial Gradient', subject: 'Subject' }
 
 const signed = (v: number): string => (v > 0 ? `+${v}` : `${v}`)
 
@@ -51,6 +58,13 @@ function KindIcon({ kind }: { kind: MaskComponent['kind'] }): React.JSX.Element 
   return (
     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden>
       {kind === 'brush' && <path d="M14.5 4.5l5 5-8 8H6.5v-5zM4 20h5" />}
+      {kind === 'subject' && (
+        <>
+          <circle cx="12" cy="9.5" r="3" />
+          <path d="M6.5 19c.6-3.2 2.7-4.8 5.5-4.8s4.9 1.6 5.5 4.8" />
+          <path d="M4 8V4h4M16 4h4v4M4 16v4M20 16v4" />
+        </>
+      )}
       {kind === 'linear' && <path d="M4 7h16M4 12h16M4 17h16" strokeDasharray={undefined} />}
       {kind === 'radial' && (
         <>
@@ -64,16 +78,18 @@ function KindIcon({ kind }: { kind: MaskComponent['kind'] }): React.JSX.Element 
 
 /** The Masks tool, like Lightroom's Masking panel: masks, their components, and their adjustments */
 export default function MasksPanel(p: Props): React.JSX.Element {
-  const { masks, selected, component, create, overlay, brush } = p
+  const { masks, selected, component, create, overlay, brush, subjectBusy, subjectNote } = p
   const mask = masks.find((m) => m.id === selected) ?? null
   const comp = mask?.components.find((c) => c.id === component) ?? null
   const [renaming, setRenaming] = useState<string | null>(null)
 
   const replace = (m: Mask): Mask[] => masks.map((x) => (x.id === m.id ? m : x))
   const brushes = mask?.components.filter((c) => c.kind === 'brush').length ?? 0
+  // One Subject per mask: it is the same shape every time
+  const hasSubject = !!mask?.components.some((c) => c.kind === 'subject')
   const full = !!mask && mask.components.length >= MAX_COMPONENTS
 
-  const newMask = (kind: MaskComponent['kind']): void => {
+  const newMask = (kind: DrawnKind): void => {
     const m: Mask = { id: newId(), name: `Mask ${masks.length + 1}`, visible: true, amount: 100, components: [], adjust: defaultAdjust() }
     // The mask counts once its first component is drawn on the photo
     p.onChange([...masks, m])
@@ -81,7 +97,7 @@ export default function MasksPanel(p: Props): React.JSX.Element {
     p.onCreate({ kind, mode: 'add' })
   }
 
-  const addTo = (kind: MaskComponent['kind'], mode: MaskMode): void => {
+  const addTo = (kind: DrawnKind, mode: MaskMode): void => {
     p.onSelect(selected, null)
     p.onCreate({ kind, mode })
   }
@@ -104,12 +120,22 @@ export default function MasksPanel(p: Props): React.JSX.Element {
           </button>
         )
       })}
+      <button
+        className="mask-tool"
+        disabled={subjectBusy || (mode === null ? masks.length >= MAX_MASKS : full || hasSubject)}
+        title={`Subject${mode === null ? ' (new mask)' : mode === 'add' ? ' (add)' : ' (subtract)'}: finds the main people, animals or things`}
+        onClick={() => p.onSubject(mode)}
+      >
+        <KindIcon kind="subject" />
+      </button>
     </div>
   )
 
   return (
     <div className="masks">
       <ToolButtons mode={null} label="New mask" />
+      {subjectBusy && <p className="muted small mask-empty">Finding the subject…</p>}
+      {subjectNote && !subjectBusy && <p className="small mask-empty">{subjectNote}</p>}
 
       {masks.length > 0 && (
         <ul className="mask-list">
@@ -173,7 +199,7 @@ export default function MasksPanel(p: Props): React.JSX.Element {
         </ul>
       )}
 
-      {!masks.length && <p className="muted small mask-empty">Pick a tool, then drag on the photo. A brush paints where you drag.</p>}
+      {!masks.length && <p className="muted small mask-empty">Pick a tool, then drag on the photo. A brush paints where you drag. Subject finds the main people, animals or things for you.</p>}
 
       {mask && (
         <>

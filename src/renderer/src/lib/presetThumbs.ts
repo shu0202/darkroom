@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { EditParams } from '../../../shared/edits'
 import { applyPreset, type Preset } from '../../../shared/presets'
 import { EditPipeline } from './gl/pipeline'
+import type { SubjectMask } from './subject'
 import { isLinear, shrinkLinear, sourceSize, type EditSource } from './gl/source'
 
 /** Long edge of a preset thumbnail, in pixels (sharp at 2× in a three-column grid) */
@@ -22,7 +23,9 @@ export function usePresetThumbs(
   source: EditSource | null,
   params: EditParams,
   presets: Preset[],
-  enabled: boolean
+  enabled: boolean,
+  /** The photo's subject mask, when the edits or a shown preset use it */
+  subject: SubjectMask | null
 ): Record<string, string> {
   const [thumbs, setThumbs] = useState<Record<string, string>>({})
   const thumbsRef = useRef<Record<string, string>>({})
@@ -62,15 +65,16 @@ export function usePresetThumbs(
 
   // Thumbnails are drawn for the presets the panel shows (a large pack has hundreds), a few per
   // frame so the panel stays responsive; they are kept until the photo's edits change
-  const drawnFor = useRef<{ params: EditParams | null; renderer: unknown }>({ params: null, renderer: null })
+  const drawnFor = useRef<{ params: EditParams | null; renderer: unknown; subject: SubjectMask | null }>({ params: null, renderer: null, subject: null })
   useEffect(() => {
     if (!renderer) return
     let timer = 0
     const start = window.setTimeout(() => {
       let cache = thumbsRef.current
-      if (drawnFor.current.params !== params || drawnFor.current.renderer !== renderer) {
+      if (drawnFor.current.params !== params || drawnFor.current.renderer !== renderer || drawnFor.current.subject !== subject) {
         cache = {}
-        drawnFor.current = { params, renderer }
+        drawnFor.current = { params, renderer, subject }
+        renderer.pipeline.setSubject(subject?.image ?? null)
       }
       const todo = presets.filter((p) => !(p.id in cache) || cache[p.id] === undefined)
       // A preset whose file changed (same id, other settings) is drawn again
@@ -98,7 +102,7 @@ export function usePresetThumbs(
       clearTimeout(start)
       clearTimeout(timer)
     }
-  }, [renderer, params, presets])
+  }, [renderer, params, presets, subject])
 
   return thumbs
 }

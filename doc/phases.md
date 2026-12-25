@@ -191,7 +191,7 @@ Estimate: 3–6 weeks.
   - [x] Coordinates are fractions of the source photo (before crop and rotation), so a mask stays on the subject; `sourceToOutput()` (the inverse of `outputToSource()`, exact) draws the handles after crop, straighten, perspective and rotation
   - [x] Sidecar group `masks`; also a preset group (not checked at the start, like Crop & Rotate; the preset Amount does not blend mask shapes); every drag or click is one undo step with its name ("Linear Gradient", "Brush", "Mask Exposure", …)
   - [x] Tested on a grey photo with real mouse drags: linear +1 EV fades smoothly to none; radial −1 EV inside, inverted outside; a brush stroke changes only under it, Alt erases a gap; a subtracted radial cuts a hole; the overlay is red only in the mask; after a quarter turn the brush stroke moves with the photo; export = editor (mean difference 0.02 / 255)
-  - [ ] Later: Presence sliders in masks (Texture, Clarity, Dehaze; with the Camera Raw tools at the end), a mask Curve, Color tint, Noise / Sharpness; Brush Density, Auto Mask (edges) and Brush A / B; Range masks (luminance / color); intersect; overlay colour choice; AI masks (Subject, Sky) are in phase 6
+  - [ ] Later: Presence sliders in masks (Texture, Clarity, Dehaze; with the Camera Raw tools at the end), a mask Curve, Color tint, Noise / Sharpness; Brush Density, Auto Mask (edges) and Brush A / B; Range masks (luminance / color); intersect; overlay colour choice; AI masks (Subject: done; Sky) are in phase 6
 - [x] **Lightroom / Camera Raw preset import** (`.xmp` and Lightroom Classic's `.lrtemplate`; approximate mapping): **Import…** in the Presets panel takes files or folders (macOS; Windows: files), together with Darkroom `.json` presets (`src/shared/lightroom.ts`, `xml.ts`, `lua.ts`; `importPresets()` in `src/main/presets.ts`)
   - [x] Own small readers, no new dependency: an XMP (XML) reader and a Lua table reader for `.lrtemplate` (literals only, no code runs)
   - [x] Copied as they are (same names and ranges): Exposure, Contrast, Highlights, Shadows, Whites, Blacks, Vibrance, Saturation, Color Mixer (HSL), Color Grading (and the old Split Toning), point curves (RGB, Red, Green, Blue), Grain, post-crop Vignette, Noise Reduction, relative White Balance (JPEG presets), Monochrome (as Saturation −100)
@@ -271,7 +271,13 @@ Tune the phase 3 and phase 4 tools against reference photos before new tools are
 Estimate: open-ended. All AI tools share one `onnxruntime` setup (model download, cache, GPU / CPU choice).
 
 - [ ] AI denoise: ONNX model (for example NAFNet) with `onnxruntime`; uses the phase 4 **Detail** section (a **Denoise (AI)** option next to the classic sliders). The classic denoise moved to phase 4
-- [ ] AI masks: subject and sky segmentation (for example SAM) with `onnxruntime`
+- [ ] AI masks
+  - [x] **Subject** (`src/main/subject.ts`, `subjectRefine.ts`, `subjectWorker.ts`, `native/subject-vision.swift`): a fourth mask component. Apple Vision on macOS 14+ (a small Swift helper), else BiRefNet lite with `onnxruntime-node` on the CPU, in a utility process
+  - [x] The edits only say "subject"; the mask is found per photo and saved as `.darkroom/<photo>.subject.png` (grey, 2048 px), so presets with a Subject work on any photo and the editor, thumbnails and export use the same mask. A guided filter fits it to the photo's edges (takes off the soft spill of Vision's masks)
+  - [x] ONNX Runtime's memory arena and memory pattern must stay off: with them the process crashes in Electron (blocks larger than its allocator allows). CoreML did not finish loading the model in 3 minutes
+  - [x] Tested on macOS: Vision and BiRefNet in the development build and in the packaged app; a backlit RAW, a photo with no subject, export = editor, preset on another photo, move
+  - Not tested yet: BiRefNet on a Windows computer; film negatives (the subject is looked for on the negative, not the converted picture)
+  - [ ] Sky; choose one person or object of several (Vision gives them one by one; SAM 2.1 for a click)
 - [ ] **Lens blur** (background blur after the shot, like Lightroom Lens Blur). Estimate: 1–2 weeks.
   - [ ] Depth map: ONNX depth model (for example Depth Anything V2 Small), run once per photo and cached
   - [ ] Focus: click the photo to set the focus point; focus range and blur amount sliders

@@ -35,13 +35,14 @@ import { centrePatch, decodeRaw, encodeLinear, rawBusy, stopRaw } from './raw'
 import { registerRenderWorker } from './renderWorker'
 import { registerTileProtocol, TILE_SCHEME } from './tiles'
 import { loadEdit, saveEdit } from './sidecar'
+import { subjectMask } from './subject'
 import { loadRoll, saveRoll } from './roll'
 import type { FolderListing } from '../shared/types'
 import { NOISE_PATCH_EDGE } from '../shared/edits'
 
 const MAX_RECENT = 10
 
-// photo://thumb|preview|proxy|full/?p=<path>; tile://<server>/<z>/<x>/<y>.png (map tiles, see tiles.ts)
+// photo://thumb|preview|proxy|full|raw|patch|subject/?p=<path>; tile://<server>/<z>/<x>/<y>.png (map tiles, see tiles.ts)
 protocol.registerSchemesAsPrivileged([
   {
     scheme: 'photo',
@@ -196,6 +197,14 @@ function registerPhotoProtocol(): void {
           kind === 'raw' ? encodeLinear(centrePatch(await decodeRaw(file, 'full'), NOISE_PATCH_EDGE)) : await getCentrePatch(file, NOISE_PATCH_EDGE)
         return new Response(new Uint8Array(body.buffer, body.byteOffset, body.byteLength), {
           headers: { 'Content-Type': kind === 'raw' ? 'application/octet-stream' : 'image/png', 'Access-Control-Allow-Origin': '*' }
+        })
+      }
+
+      // The subject mask, a grey PNG; the first time, this finds the subject
+      if (url.hostname === 'subject') {
+        const body = await subjectMask(file, kind)
+        return new Response(new Uint8Array(body.buffer as ArrayBuffer, body.byteOffset, body.byteLength), {
+          headers: { 'Content-Type': 'image/png', 'Access-Control-Allow-Origin': '*' }
         })
       }
 

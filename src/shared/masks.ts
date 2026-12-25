@@ -1,6 +1,6 @@
 /**
  * Masks: local adjustments, like Lightroom's Masking panel. A mask is a list of components (linear
- * gradient, radial gradient, brush) combined in order, and one set of adjustments that applies
+ * gradient, radial gradient, brush, subject) combined in order, and one set of adjustments that applies
  * where the mask is. Coordinates are fractions of the source photo (0–1, origin top left, before
  * crop and rotation), so a mask stays on the subject when the photo is cropped or turned.
  */
@@ -66,7 +66,20 @@ export interface BrushComponent {
   strokes: BrushStroke[]
 }
 
-export type MaskComponent = LinearComponent | RadialComponent | BrushComponent
+/**
+ * The main people, animals or things in the photo, found by the app. The mask itself is not in the
+ * edits: each photo gets its own (src/main/subject.ts), so a preset with a Subject works on any photo.
+ */
+export interface SubjectComponent {
+  id: string
+  kind: 'subject'
+  mode: MaskMode
+  invert: boolean
+}
+
+export type MaskComponent = LinearComponent | RadialComponent | BrushComponent | SubjectComponent
+/** The kinds that are drawn on the photo with a drag */
+export type DrawnKind = Exclude<MaskComponent['kind'], 'subject'>
 
 /** What a mask changes where it is; 0 = no change */
 export interface LocalAdjust {
@@ -164,6 +177,7 @@ function readComponent(raw: unknown): MaskComponent | null {
     }
     return { ...base, kind: 'brush', strokes }
   }
+  if (c.kind === 'subject') return { ...base, kind: 'subject' }
   return null
 }
 
@@ -191,6 +205,9 @@ export function normalizeMasks(raw: unknown): Masks {
     })
   }
 }
+
+/** True when a mask needs the photo's subject mask */
+export const usesSubject = (masks: Masks | undefined): boolean => !!masks?.list.some((m) => m.components.some((c) => c.kind === 'subject'))
 
 /** A mask that changes nothing (hidden, no components, or no adjustments) is skipped by the pipeline */
 export const maskActive = (m: Mask): boolean =>
