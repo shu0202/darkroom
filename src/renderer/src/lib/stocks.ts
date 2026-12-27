@@ -536,6 +536,209 @@ const naturaBox: BoxDesign = {
   ]
 }
 
+// Eastman Double-X: black text on a plain yellow can label
+const EASTMAN_YELLOW = '#f3c73c'
+
+const doubleXBox: BoxDesign = {
+  bands: [{ color: EASTMAN_YELLOW, from: 0, to: 1 }],
+  shapes: [{ d: 'M8 53H72V67H8ZM8 60H72M27 53V67M50 53V67', fill: 'none', stroke: BLACK, strokeWidth: 0.5 }],
+  lines: [
+    { text: 'EASTMAN', x: 40, y: 21, size: 14, weight: 800, fill: BLACK, anchor: 'middle' },
+    {
+      text: [
+        { text: 'Double-X', weight: 700 },
+        { text: 'Negative Film', weight: 400 }
+      ],
+      x: 40,
+      y: 30,
+      size: 6.6,
+      fill: BLACK,
+      anchor: 'middle'
+    },
+    { text: '5222', x: 40, y: 44.5, size: 15, weight: 800, fill: BLACK, anchor: 'middle' },
+    { text: 'Process D-96', x: 8, y: 51, size: 3.4, weight: 700, fill: BLACK },
+    { text: '3200 K', x: 17.5, y: 58, size: 3.4, weight: 600, fill: BLACK, anchor: 'middle' },
+    { text: 'EI 200/24°', x: 61, y: 58, size: 3.4, weight: 600, fill: BLACK, anchor: 'middle' },
+    { text: 'Daylight', x: 17.5, y: 65, size: 3.4, weight: 600, fill: BLACK, anchor: 'middle' },
+    { text: 'EI 250/25°', x: 61, y: 65, size: 3.4, weight: 600, fill: BLACK, anchor: 'middle' },
+    { text: '35 mm', x: 8, y: 74, size: 3.8, weight: 700, fill: BLACK },
+    { text: '122 m (400 ft)', x: 72, y: 74, size: 3.8, weight: 700, fill: BLACK, anchor: 'end' }
+  ]
+}
+
+const doubleXFace: Face = {
+  shapes: [
+    { d: 'M0 0H44V64H0Z', fill: EASTMAN_YELLOW },
+    { d: 'M4 45H40V52H4ZM22 45V52', fill: 'none', stroke: BLACK, strokeWidth: 0.4 }
+  ],
+  lines: [
+    { text: 'EASTMAN', x: 22, y: 14, size: 7.3, weight: 800, fill: BLACK, anchor: 'middle' },
+    { text: 'Double-X', x: 22, y: 22, size: 6.6, weight: 700, fill: BLACK, anchor: 'middle' },
+    { text: 'Negative Film', x: 22, y: 27, size: 4.4, weight: 400, fill: BLACK, anchor: 'middle' },
+    { text: '5222', x: 22, y: 41, size: 13, weight: 800, fill: BLACK, anchor: 'middle' },
+    { text: 'D-96', x: 13, y: 49.7, size: 3.4, weight: 700, fill: BLACK, anchor: 'middle' },
+    { text: 'EI 250', x: 31, y: 49.7, size: 3.4, weight: 700, fill: BLACK, anchor: 'middle' },
+    { text: '35 mm', x: 22, y: 58, size: 3.4, weight: 600, fill: BLACK, anchor: 'middle' }
+  ]
+}
+
+// Fujifilm motion picture film: the round can labels, drawn as a square
+const CINE_GOLD = '#b59a5b'
+const CINE_RED = '#d8232a'
+
+// Eterna Vivid: black top with a glowing corner, white batch strip, gold bottom
+const eternaVividBox = (speed: string, code: string, kelvin: string, glow: string): BoxDesign => ({
+  bands: [
+    { color: '#17120f', from: 0, to: 0.58 },
+    { color: '#f4f2ee', from: 0.58, to: 0.72 },
+    { color: CINE_GOLD, from: 0.72, to: 1 }
+  ],
+  shapes: [
+    { d: 'M67 0H80V38H53Z', fill: glow },
+    { d: 'M57.8 25H80V30H55.9Z', fill: '#ee8a22' },
+    { d: 'M55.9 30H80V38H53Z', fill: '#f6d32f' }
+  ],
+  bars: [{ x: 22, y: 62, w: 15, h: 7, color: BLACK }],
+  lines: [
+    { text: 'FUJIFILM', x: 40, y: 11, size: 7.5, weight: 800, fill: '#fff', anchor: 'middle' },
+    { text: 'FUJICOLOR NEGATIVE FILM', x: 6, y: 18.5, size: 3.4, weight: 700, fill: '#fff' },
+    { text: 'ETERNA', x: 5, y: 32, size: 14, fill: '#d2b26c', font: 'flare' },
+    {
+      text: [
+        { text: 'Vivid', fill: '#f0c04a' },
+        { text: speed, fill: glow }
+      ],
+      x: 5.5,
+      y: 45,
+      size: 9.6,
+      weight: 600,
+      fill: '#fff'
+    },
+    { text: '122m (400)', x: 40, y: 53.8, size: 4.5, weight: 500, fill: '#444', anchor: 'middle' },
+    { text: '35mm', x: 6, y: 67.2, size: 4.8, weight: 700, fill: BLACK },
+    { text: code, x: 29.5, y: 67.2, size: 4.8, weight: 800, fill: '#fff', anchor: 'middle' },
+    { text: kelvin, x: 40, y: 67.2, size: 4.4, weight: 600, fill: BLACK },
+    { text: `E.I.${parseInt(speed)}`, x: 75, y: 67.2, size: 4.4, weight: 700, fill: BLACK, anchor: 'end' },
+    { text: 'PROCESS ECN-2', x: 40, y: 75.5, size: 3.4, weight: 700, fill: BLACK, anchor: 'middle' }
+  ]
+})
+
+const eternaVividFace = (speed: string, code: string, kelvin: string, glow: string): Face => ({
+  shapes: [
+    { d: 'M0 0H44V64H0Z', fill: '#17120f' },
+    { d: 'M37 0H44V29H29Z', fill: glow },
+    { d: 'M31.8 19H44V23H30.7Z', fill: '#ee8a22' },
+    { d: 'M30.7 23H44V29H29Z', fill: '#f6d32f' },
+    { d: 'M0 40H44V64H0Z', fill: CINE_GOLD },
+    { d: 'M0 38.5H44V40H0Z', fill: '#f4f2ee' },
+    { d: 'M12 43H32V51H12Z', fill: BLACK }
+  ],
+  lines: [
+    { text: 'FUJIFILM', x: 3, y: 10, size: 5, weight: 800, fill: '#fff' },
+    { text: 'ETERNA', x: 2.5, y: 23, size: 7.9, fill: '#d2b26c', font: 'flare' },
+    {
+      text: [
+        { text: 'Vivid', fill: '#f0c04a' },
+        { text: speed, fill: glow }
+      ],
+      x: 22,
+      y: 35.5,
+      size: 7.4,
+      weight: 600,
+      fill: '#fff',
+      anchor: 'middle'
+    },
+    { text: code, x: 22, y: 49.3, size: 6.4, weight: 800, fill: '#fff', anchor: 'middle' },
+    { text: `35mm · ${kelvin}`, x: 22, y: 57.5, size: 3.6, weight: 700, fill: BLACK, anchor: 'middle' }
+  ]
+})
+
+const eternaVivid = (speed: string, print: string, code: string, kelvin: string, glow: string, aliases: string[] = []): FilmStock => ({
+  id: `eterna-vivid-${speed.toLowerCase()}`,
+  label: `Eterna Vivid ${speed}`,
+  brand: 'Fujifilm',
+  name: `Eterna Vivid ${speed}`,
+  body: '#17120f',
+  ink: '#fff',
+  holes: false,
+  leader: '#5c4b43',
+  face: eternaVividFace(print, code, kelvin, glow),
+  box: eternaVividBox(print, code, kelvin, glow),
+  // 85xx is the 35 mm film, 86xx the same film in 16 mm
+  aliases: [
+    code,
+    code.replace(/^85/, '86'),
+    ...[speed, String(parseInt(speed))].flatMap((s) => [`Vivid ${s}`, `Eterna Vivid ${s}`, `Fuji Eterna Vivid ${s}`]),
+    `Eterna Vivid ${speed} ${code}`,
+    ...aliases
+  ]
+})
+
+// Reala 500D: gold, green / black, red, silver, black, white, gold and black bands
+const REALA_GREEN = '#2f9e44'
+const REALA_RED = '#dc3a2a'
+const REALA_SILVER = '#c9cacd'
+
+const realaBox: BoxDesign = {
+  bands: [
+    { color: CINE_GOLD, from: 0, to: 0.13 },
+    { color: BLACK, from: 0.13, to: 0.27 },
+    { color: REALA_RED, from: 0.27, to: 0.33 },
+    { color: REALA_SILVER, from: 0.33, to: 0.55 },
+    { color: BLACK, from: 0.55, to: 0.64 },
+    { color: '#f1f1ef', from: 0.64, to: 0.75 },
+    { color: CINE_GOLD, from: 0.75, to: 0.88 },
+    { color: BLACK, from: 0.88, to: 1 }
+  ],
+  shapes: [{ d: 'M0 10.4H49L43 21.6H0Z', fill: REALA_GREEN }],
+  lines: [
+    { text: '8592', x: 27, y: 8.6, size: 8, weight: 700, fill: BLACK, anchor: 'middle' },
+    { text: 'E.I.500', x: 40, y: 8, size: 4.6, weight: 700, fill: BLACK },
+    { text: 'FUJIFILM', x: 6, y: 18.4, size: 6.6, weight: 800, fill: '#fff' },
+    { text: 'SUPER', x: 49, y: 17, size: 5, weight: 800, fill: '#fff', italic: true },
+    { text: 'SERIES', x: 48.5, y: 20.8, size: 3, weight: 700, fill: '#fff', italic: true },
+    { text: 'F', x: 67, y: 20, size: 10, weight: 800, fill: '#fff', italic: true },
+    { text: 'FUJICOLOR NEGATIVE FILM', x: 40, y: 25.4, size: 3.4, weight: 700, fill: '#fff', anchor: 'middle' },
+    {
+      text: [
+        { text: 'REALA', weight: 800 },
+        { text: '500D', weight: 500 }
+      ],
+      x: 40,
+      y: 38.8,
+      size: 11.6,
+      fill: REALA_RED,
+      anchor: 'middle',
+      italic: true
+    },
+    { text: '4th Color Layer Technology', x: 40, y: 49.2, size: 4.6, weight: 600, fill: '#d2b26c', anchor: 'middle', italic: true },
+    { text: '122m (400)', x: 40, y: 57.2, size: 4.5, weight: 500, fill: '#444', anchor: 'middle' },
+    { text: '35mm', x: 8, y: 67.4, size: 6, weight: 700, fill: BLACK },
+    { text: 'DAYLIGHT / TAGESLICHT', x: 73, y: 67, size: 3.6, weight: 600, fill: BLACK, anchor: 'end' },
+    { text: 'PROCESS ECN-2', x: 40, y: 76.6, size: 3.6, weight: 700, fill: '#fff', anchor: 'middle' }
+  ]
+}
+
+const realaFace: Face = {
+  shapes: [
+    { d: 'M0 0H44V64H0Z', fill: REALA_SILVER },
+    { d: 'M0 0H44V13H0Z', fill: BLACK },
+    { d: 'M0 0H33L29 13H0Z', fill: REALA_GREEN },
+    { d: 'M0 13H44V16H0Z', fill: REALA_RED },
+    { d: 'M0 39H44V45H0Z', fill: BLACK },
+    { d: 'M0 45H44V64H0Z', fill: CINE_GOLD }
+  ],
+  lines: [
+    { text: 'FUJIFILM', x: 3, y: 10, size: 5, weight: 800, fill: '#fff' },
+    { text: 'F', x: 37, y: 11, size: 8, weight: 800, fill: '#fff', anchor: 'middle', italic: true },
+    { text: 'REALA', x: 22, y: 27, size: 11, weight: 800, fill: REALA_RED, anchor: 'middle', italic: true },
+    { text: '500D', x: 22, y: 36.5, size: 9, weight: 500, fill: REALA_RED, anchor: 'middle' },
+    { text: '4th Color Layer', x: 22, y: 43.3, size: 3.8, weight: 600, fill: '#d2b26c', anchor: 'middle', italic: true },
+    { text: '8592', x: 22, y: 53.3, size: 8, weight: 700, fill: BLACK, anchor: 'middle' },
+    { text: '35mm · DAYLIGHT', x: 22, y: 58.8, size: 3.4, weight: 700, fill: BLACK, anchor: 'middle' }
+  ]
+}
+
 const CINESTILL_PURPLE = '#6c45c2'
 const LAVENDER = '#efe9ff'
 
@@ -559,6 +762,13 @@ export const STOCKS: FilmStock[] = [
   vision3('50D', '5600 K', ['Kodak 50D', '5203', '7203']),
   { id: 'fujifilm-400', label: 'Fujifilm 400', brand: 'Fujifilm', name: '400', body: '#fff', ink: BLACK, holes: false, face: fuji400Face, box: fuji400Box, aliases: ['Fuji 400', 'Fujicolor 400', 'Fujifilm 400 Speed Film'] },
   { id: 'natura-1600', label: 'Natura 1600', brand: 'Fujifilm', name: 'Natura 1600', body: NATURA_MINT, ink: NATURA_GREEN, holes: false, leader: '#94583a', face: naturaFace, box: naturaBox, aliases: ['Natura', 'Fuji Natura', 'Fuji Natura 1600', 'Fujicolor Natura', 'Fujicolor Natura 1600', 'ナチュラ1600'] },
+  { id: 'double-x', label: 'Double-X', brand: 'Kodak', name: 'Double-X', body: EASTMAN_YELLOW, ink: BLACK, holes: false, leader: '#6e6e6e', face: doubleXFace, box: doubleXBox, aliases: ['Eastman Double-X', 'Double-X 5222', 'Eastman Double-X 5222', 'Kodak Double-X 5222', 'Eastman 5222', 'Kodak 5222', '5222', '7222'] },
+  eternaVivid('160T', '160', '8543', '3200K', '#e8641f'),
+  eternaVivid('250D', '250D', '8546', '5500K', '#e8501f'),
+  // Plain "Eterna Vivid" picks the 500T
+  eternaVivid('500T', '500', '8547', '3200K', CINE_RED, ['Eterna Vivid', 'Fuji Eterna Vivid']),
+  // Not plain "Reala": that is also the name of a different film, Superia Reala 100
+  { id: 'reala-500d', label: 'Reala 500D', brand: 'Fujifilm', name: 'Reala 500D', body: REALA_SILVER, ink: REALA_RED, holes: false, leader: '#5c4b43', face: realaFace, box: realaBox, aliases: ['Fuji Reala 500D', 'Reala 500', 'Reala 500D 8592', 'Reala 8592', 'Reala 8592 500D', '500D', '8592', '8692'] },
   { id: 'quicksnap', label: 'QuickSnap', brand: 'Fujifilm', name: 'QuickSnap', format: 'camera', body: QS_GREEN, ink: '#fff', face: quickSnapFace, box: quickSnapBox, aliases: ['写ルンです', 'Utsurundesu', 'Fuji QuickSnap', 'QuickSnap Flash 400', 'Dispo', 'Disposable'] },
   { id: 'nexia', label: 'Nexia', brand: 'Fujifilm', name: 'Nexia', format: 'aps', body: NEXIA_GREEN, ink: '#fff', face: nexiaFace, box: nexiaBox, aliases: ['Fuji Nexia', 'Fujicolor Nexia', 'Nexia 100', 'Nexia 200', 'Nexia 400', 'APS'] },
   { id: 'superia-premium-400', label: 'Superia Premium 400', brand: 'Fujifilm', name: 'Superia Premium 400', body: FUJI_PURPLE, ink: '#fff', holes: false, leader: '#94583a', face: superiaFace, box: superiaBox, aliases: ['Superia 400', 'Fuji Superia 400', 'Fuji Superia Premium 400', 'Superia Premium', 'Superia'] }

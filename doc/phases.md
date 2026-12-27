@@ -166,7 +166,7 @@ Estimate: 3–6 weeks.
   - [x] Tone profiles: Neutral, Frontier-like, Noritsu-like, Linear (per-channel curve in gamma 2.2 space + saturation); thumbnails drawn on the CPU from the scan
   - [x] Color after inversion: Temperature / Tint (the White Balance values), Shadow color and Highlight color (cool ↔ warm crossover)
   - [x] Roll sync: **This frame / Whole roll** in the panel; the roll sheet reads every frame of the folder, marks frames whose film base has another colour (> 5 %, brightness divided out), levels from the reference or the median of the synced frames, and **Sync** writes the settings into each frame's sidecar plus `.darkroom/darkroom-roll.json` in the folder
-  - [x] Film stock label picks the starting film type and profile (Tri-X / HP5 → B&W; Portra / Ektar → Frontier-like; CineStill / Vision3 → Neutral; other → Noritsu-like)
+  - [x] Film stock label picks the starting film type and profile (Tri-X / HP5 / Double-X → B&W; Portra / Ektar → Frontier-like; CineStill / Vision3 / Eterna Vivid / Reala 500D → Neutral; other → Noritsu-like)
   - [x] First pass of the pipeline (`negative`); when it converts, the develop pass skips the camera matrix, profile and base exposure, and a full-size RAW decode keeps the as-shot white balance
   - [x] Sidecar group `negative`; **Negative** button in the editor bar shows the plain scan
   - Tested on RAW camera scans (Canon CR3: Kodak Gold 200 × 2 from one roll, Ilford HP5) and JPEG strip scans

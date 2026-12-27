@@ -480,9 +480,9 @@ export const matchesRoll = (n: Negative, roll: RollSettings): boolean =>
 /** Film type and tone profile a film stock label starts with */
 export function stockStart(stockId: string | undefined): { type: Exclude<NegativeType, 'none'>; profile: ToneProfile } {
   const id = stockId ?? ''
-  if (id === 'tri-x-400' || id === 'hp5-plus') return { type: 'bw', profile: 'neutral' }
+  if (id === 'tri-x-400' || id === 'hp5-plus' || id === 'double-x') return { type: 'bw', profile: 'neutral' }
   if (id.startsWith('portra') || id.startsWith('ektar')) return { type: 'color', profile: 'frontier' }
-  if (id.startsWith('cinestill') || id.startsWith('vision3')) return { type: 'color', profile: 'neutral' }
+  if (id.startsWith('cinestill') || id.startsWith('vision3') || id.startsWith('eterna') || id === 'reala-500d') return { type: 'color', profile: 'neutral' }
   if (id) return { type: 'color', profile: 'noritsu' }
   return { type: 'color', profile: 'neutral' }
 }
