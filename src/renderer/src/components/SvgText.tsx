@@ -2,6 +2,7 @@ import { useId } from 'react'
 import type { BoxLine, Face, Shape } from '../lib/stocks'
 
 const SERIF = "'Times New Roman', Georgia, serif"
+const FLARE = "Optima, Candara, 'Segoe UI', sans-serif"
 
 /** One line of text on a box or canister face */
 export function Line({ line }: { line: BoxLine }): React.JSX.Element {
@@ -13,7 +14,7 @@ export function Line({ line }: { line: BoxLine }): React.JSX.Element {
       fontWeight={line.weight}
       fill={line.fill}
       textAnchor={line.anchor ?? 'start'}
-      fontFamily={line.font === 'serif' ? SERIF : undefined}
+      fontFamily={line.font === 'serif' ? SERIF : line.font === 'flare' ? FLARE : undefined}
       fontStyle={line.italic ? 'italic' : undefined}
       transform={line.rotate ? `rotate(${line.rotate} ${line.x} ${line.y})` : undefined}
     >

@@ -7,7 +7,8 @@ export interface BoxLine {
   weight?: number
   fill: string
   anchor?: 'start' | 'middle' | 'end'
-  font?: 'sans' | 'serif'
+  /** 'flare' = a sans with flared strokes, like Optima (Fujicolor Natura) */
+  font?: 'sans' | 'serif' | 'flare'
   italic?: boolean
   /** Turn the line around its (x, y) point. -90 reads bottom to top. */
   rotate?: number
@@ -480,6 +481,61 @@ const fuji400Box: BoxDesign = {
   ]
 }
 
+// Fujicolor Natura 1600 (Japan): white box with a pastel rainbow arc and gold name, mint canister
+const NATURA_MINT = '#b9dfc6'
+const NATURA_GREEN = '#1f8a3c'
+const NATURA_GOLD = '#a88850'
+const NATURA_PASTELS = ['#bfe3c6', '#d6e6b4', '#f3dfb0', '#f0c3cf', '#cdbbe6', '#b5cdee', '#b4e2da', '#c4e6c0']
+
+// The NP mark: a leaf with pointed ends, w wide, centered on (cx, cy)
+const leaf = (cx: number, cy: number, w: number): string =>
+  `M${cx - w / 2} ${cy + w * 0.08}Q${cx - w * 0.12} ${cy - w * 0.55} ${cx + w / 2} ${cy - w * 0.08}` +
+  `Q${cx + w * 0.12} ${cy + w * 0.55} ${cx - w / 2} ${cy + w * 0.08}Z`
+
+const naturaFace: Face = {
+  shapes: [
+    { d: 'M0 0H44V64H0Z', fill: NATURA_MINT },
+    { d: leaf(11, 51.5, 13), fill: BLACK },
+    { d: 'M20.5 50.5H41V54.5H20.5Z', fill: 'none', stroke: BLACK, strokeWidth: 0.5 },
+    { d: 'M32 50.5V54.5', fill: 'none', stroke: BLACK, strokeWidth: 0.5 }
+  ],
+  lines: [
+    { text: 'FUJICOLOR', x: 3, y: 11, size: 5.6, weight: 600, fill: NATURA_GREEN, font: 'flare' },
+    { text: 'NATURA', x: 3, y: 23, size: 9.6, fill: NATURA_GREEN, font: 'flare' },
+    { text: '1600', x: 3, y: 32, size: 9.6, fill: NATURA_GREEN, font: 'flare' },
+    { text: 'FUJIFILM', x: 41, y: 46, size: 4.8, weight: 800, fill: BLACK, anchor: 'end' },
+    { text: 'PROCESS', x: 41, y: 49.3, size: 2.3, weight: 700, fill: BLACK, anchor: 'end' },
+    { text: 'NP', x: 11, y: 53.2, size: 5, weight: 700, fill: NATURA_MINT, anchor: 'middle', font: 'flare' },
+    { text: 'CN-16', x: 26.2, y: 53.6, size: 3, weight: 700, fill: BLACK, anchor: 'middle' },
+    { text: 'C-41', x: 36.5, y: 53.6, size: 3, weight: 700, fill: BLACK, anchor: 'middle' },
+    { text: 'FILM FOR COLOR PRINTS', x: 22, y: 59.4, size: 2.8, weight: 600, fill: BLACK, anchor: 'middle' }
+  ]
+}
+
+const naturaBox: BoxDesign = {
+  bands: [{ color: '#fbfaf7', from: 0, to: 1 }],
+  shapes: [
+    // Slanted pastel stripes; the white area below cuts them to an arc
+    ...NATURA_PASTELS.map((fill, i) => ({ d: `M${i * 12 - 8} 0H${i * 12 + 4.2}L${i * 12 - 3.8} 20H${i * 12 - 16}Z`, fill })),
+    { d: 'M0 3Q40 28 80 3V80H0Z', fill: '#fbfaf7' },
+    { d: leaf(67, 52, 15), fill: NATURA_GREEN },
+    // Film strip coming out of a small canister
+    { d: 'M44 63H69V72H44Z', fill: NATURA_GREEN },
+    { d: 'M45 64H69M45 71H69', fill: 'none', stroke: '#fff', strokeWidth: 0.8 },
+    { d: 'M70 62H75.5V73H70Z', fill: '#fff', stroke: NATURA_GREEN, strokeWidth: 0.9 },
+    { d: 'M71.5 60.2H74V62H71.5Z', fill: NATURA_GREEN }
+  ],
+  lines: [
+    { text: 'FUJICOLOR', x: 5, y: 27, size: 8, weight: 600, fill: NATURA_GREEN, font: 'flare' },
+    { text: 'NATURA', x: 5, y: 41, size: 16, fill: NATURA_GOLD, font: 'flare' },
+    { text: '1600', x: 5, y: 54, size: 13, fill: NATURA_GOLD, font: 'flare' },
+    { text: 'NP', x: 67, y: 54, size: 6, weight: 700, fill: '#fff', anchor: 'middle', font: 'flare' },
+    { text: '36', x: 5, y: 72, size: 9, weight: 700, fill: '#4a4a4a' },
+    { text: '枚撮', x: 17, y: 72, size: 5, weight: 500, fill: '#4a4a4a' },
+    { text: 'Color Film', x: 56.5, y: 69, size: 4.2, weight: 700, fill: '#fff', anchor: 'middle' }
+  ]
+}
+
 const CINESTILL_PURPLE = '#6c45c2'
 const LAVENDER = '#efe9ff'
 
@@ -502,6 +558,7 @@ export const STOCKS: FilmStock[] = [
   // Plain "50D" stays with CineStill 50D
   vision3('50D', '5600 K', ['Kodak 50D', '5203', '7203']),
   { id: 'fujifilm-400', label: 'Fujifilm 400', brand: 'Fujifilm', name: '400', body: '#fff', ink: BLACK, holes: false, face: fuji400Face, box: fuji400Box, aliases: ['Fuji 400', 'Fujicolor 400', 'Fujifilm 400 Speed Film'] },
+  { id: 'natura-1600', label: 'Natura 1600', brand: 'Fujifilm', name: 'Natura 1600', body: NATURA_MINT, ink: NATURA_GREEN, holes: false, leader: '#94583a', face: naturaFace, box: naturaBox, aliases: ['Natura', 'Fuji Natura', 'Fuji Natura 1600', 'Fujicolor Natura', 'Fujicolor Natura 1600', 'ナチュラ1600'] },
   { id: 'quicksnap', label: 'QuickSnap', brand: 'Fujifilm', name: 'QuickSnap', format: 'camera', body: QS_GREEN, ink: '#fff', face: quickSnapFace, box: quickSnapBox, aliases: ['写ルンです', 'Utsurundesu', 'Fuji QuickSnap', 'QuickSnap Flash 400', 'Dispo', 'Disposable'] },
   { id: 'nexia', label: 'Nexia', brand: 'Fujifilm', name: 'Nexia', format: 'aps', body: NEXIA_GREEN, ink: '#fff', face: nexiaFace, box: nexiaBox, aliases: ['Fuji Nexia', 'Fujicolor Nexia', 'Nexia 100', 'Nexia 200', 'Nexia 400', 'APS'] },
   { id: 'superia-premium-400', label: 'Superia Premium 400', brand: 'Fujifilm', name: 'Superia Premium 400', body: FUJI_PURPLE, ink: '#fff', holes: false, leader: '#94583a', face: superiaFace, box: superiaBox, aliases: ['Superia 400', 'Fuji Superia 400', 'Fuji Superia Premium 400', 'Superia Premium', 'Superia'] }
